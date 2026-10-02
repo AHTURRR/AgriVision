@@ -21,6 +21,16 @@ class ProcessDiagnosisJob implements ShouldQueue
     public $diagnosis;
 
     /**
+     * The number of times the job may be attempted.
+     */
+    public int $tries = 2;
+
+    /**
+     * The maximum number of seconds the job can run before timing out.
+     */
+    public int $timeout = 120;
+
+    /**
      * Create a new job instance.
      */
     public function __construct(Diagnosis $diagnosis)
@@ -36,11 +46,24 @@ class ProcessDiagnosisJob implements ShouldQueue
         try {
             $this->diagnosis->update(['status' => 'processing']);
 
-            // Get the image file (mocking a real file for the interface, normally you might pass a URL or stream)
+            // Get the image file
             $imageModel = $this->diagnosis->image;
-            $imagePath = storage_path('app/' . $imageModel->path);
-            
-            // Just for the sake of the interface typing (in real life, maybe pass path or stream)
+
+            if (!$imageModel) {
+                Log::error("Diagnosis {$this->diagnosis->id}: No image found");
+                $this->diagnosis->update(['status' => 'failed']);
+                return;
+            }
+
+            $imagePath = Storage::path($imageModel->path);
+
+            if (!file_exists($imagePath)) {
+                Log::error("Diagnosis {$this->diagnosis->id}: Image file not found at {$imagePath}");
+                $this->diagnosis->update(['status' => 'failed']);
+                return;
+            }
+
+            // Create UploadedFile instance for the interface
             $file = new UploadedFile($imagePath, $imageModel->original_name);
             
             $startTime = microtime(true);
@@ -61,6 +84,10 @@ class ProcessDiagnosisJob implements ShouldQueue
                 'processing_time_ms' => $processingTime,
             ]);
 
+            // Clear any existing symptoms/actions (in case of re-processing)
+            $this->diagnosis->symptoms()->delete();
+            $this->diagnosis->actions()->delete();
+
             // Save symptoms
             foreach ($result->symptoms as $symptom) {
                 $this->diagnosis->symptoms()->create($symptom);
@@ -71,11 +98,29 @@ class ProcessDiagnosisJob implements ShouldQueue
                 $this->diagnosis->actions()->create($action);
             }
 
-            Log::info("Diagnosis {$this->diagnosis->id} processed successfully.");
+            Log::info("Diagnosis {$this->diagnosis->id} processed successfully.", [
+                'provider' => $result->provider,
+                'status' => $result->status,
+                'confidence' => $result->confidenceScore,
+                'processing_time_ms' => $processingTime,
+            ]);
 
         } catch (\Exception $e) {
             Log::error("Failed processing diagnosis {$this->diagnosis->id}: " . $e->getMessage());
             $this->diagnosis->update(['status' => 'failed']);
         }
+    }
+
+    /**
+     * Handle a job failure.
+     * Ensures diagnosis never gets stuck in 'processing' status.
+     */
+    public function failed(?\Throwable $exception): void
+    {
+        Log::error("Diagnosis job permanently failed for {$this->diagnosis->id}", [
+            'error' => $exception?->getMessage(),
+        ]);
+
+        $this->diagnosis->update(['status' => 'failed']);
     }
 }

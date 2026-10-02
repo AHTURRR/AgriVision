@@ -176,10 +176,10 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
         <div className="flex items-center justify-between">
           <h3 className="text-base sm:text-lg text-[#141b2b] font-bold">Pemeriksaan Terakhir</h3>
           <button
-            onClick={() => setActiveTab('visualisasi')}
+            onClick={() => setActiveTab('riwayat')}
             className="text-xs font-bold text-[#006e2d] flex items-center gap-0.5 hover:underline"
           >
-            Lihat Semua Telemetri D3
+            Lihat Riwayat Diagnosis
             <span className="material-symbols-outlined text-[16px]">chevron_right</span>
           </button>
         </div>
@@ -277,16 +277,16 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
             className="flex flex-col justify-between p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs hover:bg-[#f1f3ff] transition-colors cursor-pointer"
           >
             <div className="w-10 h-10 rounded-xl bg-[#e1e8fd] text-[#003b1b] flex items-center justify-center mb-2">
-              <span className="material-symbols-outlined text-[24px]">insights</span>
+              <span className="material-symbols-outlined text-[24px]">history</span>
             </div>
             <div>
-              <span className="text-sm font-bold text-[#141b2b] block">Visualisasi Real-Time D3</span>
+              <span className="text-sm font-bold text-[#141b2b] block">Riwayat & Ekspor Data</span>
               <span className="text-xs text-[#404941] mt-0.5 block">
-                Pantau sensor lapangan & ekspor laporan PDF / CSV
+                Arsip pemeriksaan daun & ekspor laporan PDF / CSV
               </span>
             </div>
             <span className="text-xs text-[#003b1b] font-bold mt-3 flex items-center gap-1">
-              Buka Grafik D3 <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+              Buka Riwayat <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
             </span>
           </div>
         </div>

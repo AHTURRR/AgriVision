@@ -1,11 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { ASSETS } from '../data/mockData';
 import { ActiveTab, DiagnosticRecord } from '../types';
+import { submitDiagnosis, pollDiagnosisUntilDone } from '../utils/api';
 
 interface Props {
   setActiveTab: (tab: ActiveTab) => void;
   onNewScan: (newRecord: DiagnosticRecord) => void;
 }
+
+const USE_API = !!(import.meta.env.VITE_API_BASE_URL);
 
 export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
   const [flashOn, setFlashOn] = useState(false);
@@ -13,14 +16,110 @@ export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
   const [isGuidelineOpen, setIsGuidelineOpen] = useState(true);
   const [isSampleModalOpen, setIsSampleModalOpen] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisStatus, setAnalysisStatus] = useState<string>('');
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [customImage, setCustomImage] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleCapture = () => {
+  /**
+   * Map backend diagnosis response to frontend DiagnosticRecord.
+   */
+  const mapApiResultToRecord = (data: any, imageUrl: string): DiagnosticRecord => {
+    const confidence = Math.round((data.confidence_score || 0) * 100);
+    return {
+      id: `diag-${data.id || Date.now().toString().slice(-4)}`,
+      sessionTitle: data.disease_name || 'Hasil Diagnosis',
+      block: data.farm_block_id ? `Blok ${data.farm_block_id}` : '-',
+      crop: data.crop_id ? `Crop #${data.crop_id}` : '-',
+      dateStr: 'Hari Ini, ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+      timeAgo: 'Baru Saja',
+      diseaseName: data.disease_name || 'Tidak Diketahui',
+      latinName: data.latin_name || '-',
+      category: data.category || '-',
+      confidence,
+      accuracyLabel: `Akurasi AI ${confidence}%`,
+      isVerified: false,
+      image: imageUrl,
+      heatmapCoords: {
+        top: '38%',
+        left: '42%',
+        width: '112px',
+        height: '112px',
+        label: 'Area Analisis',
+      },
+      symptoms: (data.symptoms || []).map((s: any) => ({
+        number: s.number,
+        title: s.title,
+        description: s.description,
+      })),
+      limitations: data.limitations || 'Hasil diagnosis ini merupakan indikasi awal dan bukan pengganti pemeriksaan ahli di lapangan.',
+      steps: (data.actions || []).map((a: any) => ({
+        letter: a.letter,
+        title: a.title,
+        description: a.description,
+      })),
+      treatmentNotes: data.treatment_notes || '-',
+      feedback: undefined,
+    };
+  };
+
+  /**
+   * Handle capture/analyze — uses real API when available, falls back to mock.
+   */
+  const handleCapture = async () => {
     setIsAnalyzing(true);
+    setAnalysisError(null);
+    setAnalysisStatus('Mengunggah gambar...');
+
+    // If API is configured and we have a real file, use API
+    if (USE_API && selectedFile) {
+      try {
+        setAnalysisStatus('Mengunggah gambar ke server...');
+        const token = undefined; // Replace with actual auth token when auth is connected
+        const uploadResult = await submitDiagnosis(selectedFile, { token });
+
+        if (!uploadResult.success) {
+          throw new Error(uploadResult.message || 'Upload gagal');
+        }
+
+        const diagnosisId = uploadResult.data.id;
+        setAnalysisStatus('Menganalisis lesi daun dengan AI...');
+
+        // Poll until done
+        const result = await pollDiagnosisUntilDone(diagnosisId, {
+          token,
+          intervalMs: 2000,
+          maxAttempts: 60,
+        });
+
+        if (result.status === 'failed') {
+          setAnalysisError(result.limitations || 'Diagnosis gagal. Silakan coba lagi.');
+          setIsAnalyzing(false);
+          setAnalysisStatus('');
+          return;
+        }
+
+        const record = mapApiResultToRecord(result, customImage || ASSETS.chiliLeafInField);
+        onNewScan(record);
+        setIsAnalyzing(false);
+        setAnalysisStatus('');
+        setActiveTab('detail');
+        return;
+
+      } catch (err: any) {
+        console.error('API diagnosis error:', err);
+        setAnalysisError(err.message || 'Gagal menghubungi server. Menggunakan mode demo.');
+        // Fall through to mock mode
+      }
+    }
+
+    // Mock fallback mode
+    setAnalysisStatus('Menganalisis lesi daun dengan AgriVision AI...');
     setTimeout(() => {
       setIsAnalyzing(false);
-      // Trigger new diagnosis or route to detail screen
+      setAnalysisStatus('');
+      setAnalysisError(null);
       const record: DiagnosticRecord = {
         id: `diag-${Date.now().toString().slice(-4)}`,
         sessionTitle: 'Blok B - Cabai Rawit Merah',
@@ -89,6 +188,8 @@ export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setSelectedFile(file);
+      setAnalysisError(null);
       const reader = new FileReader();
       reader.onload = (event) => {
         if (event.target?.result) {
@@ -98,6 +199,7 @@ export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
       reader.readAsDataURL(file);
     }
   };
+
 
   return (
     <div className="flex flex-col w-full max-w-xl mx-auto pb-8">
@@ -285,12 +387,18 @@ export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
         </div>
 
         {/* Quick Help & Shutter Instruction Pill */}
-        <div className="flex items-center justify-center">
+        <div className="flex flex-col items-center gap-2">
           <span className="text-xs text-[#404941] font-medium tracking-wide">
             {isAnalyzing
-              ? 'Menganalisis lesi daun dengan AgriVision AI...'
+              ? (analysisStatus || 'Menganalisis lesi daun dengan AgriVision AI...')
               : 'Tekan tombol kamera hijau untuk diagnosa instan'}
           </span>
+          {analysisError && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs max-w-sm">
+              <span className="material-symbols-outlined text-[16px] flex-shrink-0">warning</span>
+              <span>{analysisError}</span>
+            </div>
+          )}
         </div>
 
         {/* Foldable Accordion: SOP Pengambilan Foto Lapangan */}

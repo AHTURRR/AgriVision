@@ -1,65 +1,139 @@
-export type ActiveTab = 'beranda' | 'scan' | 'detail' | 'visualisasi' | 'edukasi' | 'akun';
+export type ActiveTab = 'beranda' | 'scan' | 'detail' | 'riwayat' | 'edukasi' | 'akun' | 'login' | 'register' | 'visualisasi';
 
-export interface UserProfile {
-  id: string;
+export interface User {
+  id: number | string;
   name: string;
   email: string;
-  avatarUrl: string;
-  role: 'Petani Lapangan' | 'Agronomis' | 'Petugas PPL';
-  location: string;
-  farmName: string;
-  isAuthenticated: boolean;
-  oauthProvider?: 'Google OAuth2' | 'AgriCloud OAuth2';
+  email_verified_at?: string;
+  created_at?: string;
+  updated_at?: string;
+  role?: string;
+  location?: string;
+  farm_name?: string;
+  farmName?: string;
+  avatarUrl?: string;
+  isAuthenticated?: boolean;
+  oauthProvider?: string;
   accessToken?: string;
-  tokenExpiresAt?: number;
+  tokenExpiresAt?: string | number;
   scopes?: string[];
 }
 
-export interface DiagnosticRecord {
-  id: string;
-  sessionTitle: string;
-  block: string;
-  crop: string;
-  dateStr: string;
-  timeAgo: string;
-  diseaseName: string;
-  latinName: string;
-  category: string;
-  confidence: number;
-  accuracyLabel: string;
-  isVerified: boolean;
-  image: string;
-  heatmapCoords: {
-    top: string;
-    left: string;
-    width: string;
-    height: string;
-    label: string;
-  };
-  symptoms: {
-    number: number;
-    title: string;
-    description: string;
-  }[];
-  limitations: string;
-  steps: {
-    letter: string;
-    title: string;
-    description: string;
-  }[];
-  treatmentNotes: string;
-  feedback?: 'Sesuai' | 'Ragu' | 'Beda';
+export interface UserProfile extends User {}
+
+export interface AuthState {
+  user: User | null;
+  token: string | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  error: string | null;
 }
 
+export interface AuthResponse {
+  user: User;
+  token: string;
+}
+
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}
+
+export interface RegisterCredentials {
+  name: string;
+  email: string;
+  password: string;
+  password_confirmation: string;
+  role?: string;
+  location?: string;
+  farm_name?: string;
+}
+
+export interface DiagnosisImage {
+  id?: number;
+  path: string;
+  original_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
+export interface DiagnosisSymptom {
+  id?: number;
+  number?: number;
+  title: string;
+  description: string;
+}
+
+export interface DiagnosisAction {
+  id?: number;
+  letter?: string;
+  title: string;
+  description: string;
+}
+
+export interface DiagnosisVerification {
+  id?: number;
+  user_id?: number;
+  status: 'confirmed' | 'uncertain' | 'different';
+  note?: string;
+  created_at?: string;
+}
+
+export interface DiagnosisRecord {
+  id: number | string;
+  user_id?: number;
+  status?: 'pending' | 'processing' | 'completed' | 'failed' | 'low_confidence' | 'unknown' | string;
+  ai_provider?: string;
+  ai_model_version?: string;
+  processing_time_ms?: number;
+  confidence_score?: number;
+  confidence?: number;
+  disease_name?: string;
+  latin_name?: string;
+  diseaseName?: string;
+  latinName?: string;
+  category?: string;
+  crop?: string;
+  block?: string;
+  dateStr?: string;
+  timeAgo?: string;
+  sessionTitle?: string;
+  isVerified?: boolean;
+  feedback?: string;
+  heatmapCoords?: any;
+  steps?: any;
+  limitations?: string;
+  treatment_notes?: string;
+  treatmentNotes?: string;
+  disease_description?: string;
+  treatment_recommendation?: string;
+  created_at?: string;
+  updated_at?: string;
+  accuracyLabel?: string;
+  image_path?: string;
+  image?: DiagnosisImage | any;
+  symptoms?: any;
+  actions?: any;
+  verifications?: DiagnosisVerification[];
+  [key: string]: any;
+}
+
+export type DiagnosticRecord = DiagnosisRecord;
+
 export interface SensorTelemetry {
-  timestamp: string; // HH:mm:ss
-  timeVal: number; // Unix ms
-  leafMoisture: number; // % (0-100)
-  ambientTemp: number; // °C (20-38)
-  lightIndexLux: number; // klux (10-120)
-  airHumidity: number; // % (40-98)
-  lesionRiskScore: number; // % (0-100)
-  activeBlock: string;
+  temperature?: number;
+  humidity?: number;
+  soilMoisture?: number;
+  lightIntensity?: number;
+  ph?: number;
+  timestamp?: string;
+  timeVal?: number;
+  leafMoisture?: number;
+  ambientTemp?: number;
+  lightIndexLux?: number;
+  lesionRiskScore?: number;
+  activeBlock?: string;
+  [key: string]: any;
 }
 
 export interface EducationModule {

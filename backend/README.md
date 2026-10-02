@@ -41,18 +41,26 @@ php artisan boost:install
 
 Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
 
-## Contributing
+## Setup AI Diagnosis (Gemini)
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Proyek ini telah terintegrasi dengan Google Gemini API (v1beta) untuk melakukan analisis penyakit tanaman secara *multimodal*.
 
-## Code of Conduct
+1. Dapatkan **Gemini API Key** dari [Google AI Studio](https://aistudio.google.com).
+2. Konfigurasi file `.env`:
+    ```env
+    AI_DRIVER=gemini
+    GEMINI_API_KEY=your_api_key_here
+    GEMINI_MODEL=gemini-2.0-flash
+    ```
+3. Proses diagnosis berjalan secara *asynchronous* melalui Queue Job untuk mencegah RTO di sisi pengguna. Anda wajib menjalankan antrean pekerja (worker):
+    ```bash
+    php artisan queue:work
+    ```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Testing
 
-## Security Vulnerabilities
+Proyek ini dilengkapi dengan 30+ assertion pengujian otomatis untuk memastikan integrasi AI berjalan sempurna. Jalankan perintah berikut untuk menjalankan *test suite*:
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```bash
+php artisan test
+```

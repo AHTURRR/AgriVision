@@ -11,7 +11,7 @@ interface Props {
 
 export const DetailScreen: React.FC<Props> = ({ diagnosis, setActiveTab, telemetries, user }) => {
   const [heatmapVisible, setHeatmapVisible] = useState(true);
-  const [feedback, setFeedback] = useState<'Sesuai' | 'Ragu' | 'Beda' | null>(diagnosis.feedback || null);
+  const [feedback, setFeedback] = useState<'Sesuai' | 'Ragu' | 'Beda' | null>((diagnosis.feedback as any) || null);
   const [isSaved, setIsSaved] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -188,7 +188,7 @@ export const DetailScreen: React.FC<Props> = ({ diagnosis, setActiveTab, telemet
         </div>
 
         <div className="flex flex-col gap-2 mt-1.5">
-          {diagnosis.symptoms.map((symp) => (
+          {diagnosis.symptoms?.map((symp: any) => (
             <div
               key={symp.number}
               className="bg-white rounded-xl p-3.5 border border-slate-200/80 shadow-xs flex items-start gap-3"
@@ -222,7 +222,7 @@ export const DetailScreen: React.FC<Props> = ({ diagnosis, setActiveTab, telemet
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs mt-1.5 flex flex-col gap-3.5">
-          {diagnosis.steps.map((step) => (
+          {diagnosis.steps?.map((step: any) => (
             <div key={step.letter} className="flex items-start gap-3">
               <div className="w-7 h-7 rounded-full bg-[#b1f2be] text-[#00210d] flex items-center justify-center flex-shrink-0 font-bold text-xs">
                 {step.letter}

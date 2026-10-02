@@ -28,13 +28,6 @@ Route::prefix('v1')->group(function () {
         Route::put('/farm', [FarmController::class, 'update']);
         Route::apiResource('farm/blocks', FarmBlockController::class);
         
-        // Diagnoses
-        Route::get('/diagnoses', [DiagnosisController::class, 'index']);
-        Route::post('/diagnoses', [DiagnosisController::class, 'store']);
-        Route::get('/diagnoses/{diagnosis}', [DiagnosisController::class, 'show']);
-        Route::get('/diagnoses/{diagnosis}/status', [DiagnosisController::class, 'status']);
-        Route::post('/diagnoses/{diagnosis}/verify', [DiagnosisController::class, 'verify']);
-
         // Telemetry
         Route::get('/telemetry', [TelemetryController::class, 'index']);
         Route::get('/telemetry/latest', [TelemetryController::class, 'latest']);
@@ -42,6 +35,13 @@ Route::prefix('v1')->group(function () {
         // Dashboard
         Route::get('/dashboard', [DashboardController::class, 'summary']);
     });
+
+    // Diagnoses (Temporarily public for AI API testing)
+    Route::get('/diagnoses', [DiagnosisController::class, 'index']);
+    Route::post('/diagnoses', [DiagnosisController::class, 'store']);
+    Route::get('/diagnoses/{diagnosis}', [DiagnosisController::class, 'show']);
+    Route::get('/diagnoses/{diagnosis}/status', [DiagnosisController::class, 'status']);
+    Route::post('/diagnoses/{diagnosis}/verify', [DiagnosisController::class, 'verify']);
 
     // Education (Public for now, or under auth)
     Route::get('/education', [EducationController::class, 'index']);

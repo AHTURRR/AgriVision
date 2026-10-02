@@ -1,0 +1,288 @@
+import React, { useState, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { diagnosisApi } from '../services/api';
+import { 
+  Upload, 
+  X, 
+  Sparkles, 
+  Camera, 
+  AlertCircle, 
+  CheckCircle2, 
+  Lightbulb, 
+  Image as ImageIcon,
+  ShieldCheck,
+  RefreshCw,
+  Loader2
+} from 'lucide-react';
+import { Card, CardBody } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Alert } from '../components/ui/Alert';
+
+export const Diagnosis: React.FC = () => {
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+
+  const handleFile = (file: File) => {
+    setError(null);
+
+    // Validate size (max 5MB)
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Ukuran file foto melebihi batas 5MB. Silakan pilih foto dengan ukuran lebih kecil.');
+      return;
+    }
+
+    // Validate type
+    const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!validTypes.includes(file.type)) {
+      setError('Format file tidak didukung. Harap unggah format JPG, JPEG, PNG, atau WebP.');
+      return;
+    }
+
+    setSelectedFile(file);
+    const objectUrl = URL.createObjectURL(file);
+    setPreviewUrl(objectUrl);
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      handleFile(file);
+    }
+  };
+
+  const handleDrag = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragenter' || e.type === 'dragover') {
+      setDragActive(true);
+    } else if (e.type === 'dragleave') {
+      setDragActive(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      handleFile(file);
+    }
+  }, []);
+
+  const handleReset = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (!selectedFile) return;
+
+    setIsAnalyzing(true);
+    setError(null);
+
+    try {
+      const result = await diagnosisApi.upload(selectedFile);
+      if (result?.id) {
+        navigate(`/diagnosis/${result.id}`);
+      } else {
+        navigate('/history');
+      }
+    } catch (err: any) {
+      const message =
+        err.response?.data?.message ||
+        err.message ||
+        'Terjadi kesalahan saat memproses gambar ke server AI. Periksa koneksi internet Anda.';
+      setError(message);
+      setIsAnalyzing(false);
+    }
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
+      {/* Header */}
+      <div className="text-center space-y-2 max-w-2xl mx-auto">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100/80 text-[#14532D] text-xs font-semibold">
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Analisis AI Google Gemini</span>
+        </div>
+        <h1 className="text-2xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
+          Diagnosis Penyakit Daun Tanaman
+        </h1>
+        <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
+          Unggah foto daun yang bergejala penyakit. Kecerdasan buatan akan mendeteksi jenis patogen, tingkat keparahan, serta memberikan rekomendasi penanganan terpercaya.
+        </p>
+      </div>
+
+      {/* Main Upload Card */}
+      <Card className="overflow-hidden border-2 border-emerald-100 shadow-md">
+        <CardBody className="p-6 sm:p-10">
+          {error && (
+            <Alert type="error" onClose={() => setError(null)} className="mb-6">
+              {error}
+            </Alert>
+          )}
+
+          {!previewUrl ? (
+            /* Upload Drop Area */
+            <div
+              onDragEnter={handleDrag}
+              onDragLeave={handleDrag}
+              onDragOver={handleDrag}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              className={`border-3 border-dashed rounded-3xl p-8 sm:p-12 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 min-h-[320px] ${
+                dragActive
+                  ? 'border-[#14532D] bg-[#DCFCE7]/40 scale-[0.99]'
+                  : 'border-emerald-200 hover:border-emerald-400 hover:bg-[#F0FDF4]/50 bg-white'
+              }`}
+            >
+              <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-[#14532D] flex items-center justify-center mb-4 border border-emerald-100 shadow-2xs">
+                <Upload className="w-8 h-8 text-[#14532D]" />
+              </div>
+              <h3 className="text-lg sm:text-xl font-bold text-gray-900 mb-1">
+                Pilih atau Tarik Foto Daun ke Sini
+              </h3>
+              <p className="text-xs sm:text-sm text-[#64748B] max-w-sm mb-6">
+                Format yang didukung: JPG, PNG, atau WebP (ukuran maksimal 5 MB).
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  leftIcon={<ImageIcon className="w-4 h-4" />}
+                  className="pointer-events-none"
+                >
+                  Pilih File Foto
+                </Button>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/jpg,image/webp"
+                className="hidden"
+                onChange={handleInputChange}
+              />
+            </div>
+          ) : (
+            /* Image Preview & Action */
+            <div className="space-y-6">
+              <div className="relative rounded-2xl overflow-hidden bg-slate-900/5 flex items-center justify-center min-h-[300px] max-h-[460px] border border-slate-200">
+                <img
+                  src={previewUrl}
+                  alt="Pratinjau Daun"
+                  className="max-h-[440px] w-auto object-contain rounded-xl"
+                />
+
+                {!isAnalyzing && (
+                  <button
+                    onClick={handleReset}
+                    className="absolute top-4 right-4 bg-white/90 hover:bg-white text-slate-700 hover:text-rose-600 p-2.5 rounded-full shadow-md transition-colors cursor-pointer"
+                    title="Ganti atau Hapus Foto"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                )}
+
+                {isAnalyzing && (
+                  <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-xs flex flex-col items-center justify-center text-white p-6 text-center animate-in fade-in">
+                    <div className="w-14 h-14 rounded-full bg-[#14532D] text-white flex items-center justify-center mb-3 shadow-lg shadow-emerald-950/40">
+                      <Loader2 className="w-7 h-7 animate-spin text-[#DCFCE7]" />
+                    </div>
+                    <h3 className="text-lg font-bold mb-1">Menganalisis dengan Google Gemini AI...</h3>
+                    <p className="text-xs text-emerald-100 max-w-sm">
+                      Sistem sedang memproses tekstur daun, corak bercak, dan mendeteksi patogen terkait. Mohon tunggu sebentar.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-slate-100">
+                <div className="flex items-center gap-2 text-xs text-[#64748B] w-full sm:w-auto">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="truncate max-w-xs">{selectedFile?.name}</span>
+                  <span className="text-slate-400">
+                    ({(selectedFile?.size ? selectedFile.size / 1024 / 1024 : 0).toFixed(2)} MB)
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    onClick={handleReset}
+                    disabled={isAnalyzing}
+                  >
+                    Ganti Foto
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    isLoading={isAnalyzing}
+                    onClick={handleSubmit}
+                    leftIcon={<Sparkles className="w-4 h-4" />}
+                  >
+                    Mulai Analisis AI
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </CardBody>
+      </Card>
+
+      {/* Guide & Best Practices */}
+      <div className="grid sm:grid-cols-3 gap-4 sm:gap-6">
+        <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-2xs space-y-2">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#14532D] flex items-center justify-center font-bold">
+            1
+          </div>
+          <h4 className="text-sm font-bold text-gray-900">Pencahayaan Jelas</h4>
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Ambil foto di bawah cahaya matahari alami atau pencahayaan terang tanpa bayangan tebal.
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-2xs space-y-2">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#14532D] flex items-center justify-center font-bold">
+            2
+          </div>
+          <h4 className="text-sm font-bold text-gray-900">Fokus Pada Gejala</h4>
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Pastikan bercak, perubahan warna, atau lubang daun terlihat tajam di tengah bingkai foto.
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-2xs space-y-2">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#14532D] flex items-center justify-center font-bold">
+            3
+          </div>
+          <h4 className="text-sm font-bold text-gray-900">Satu Daun Dominan</h4>
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Hindari kerumunan dedaunan yang tumpang tindih agar analisis patologi akurat dan spesifik.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Diagnosis;
