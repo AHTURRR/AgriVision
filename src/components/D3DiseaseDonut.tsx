@@ -14,7 +14,7 @@ interface Props {
   title?: string;
 }
 
-export const D3DiseaseDonut: React.FC<Props> = ({ stats, title = 'Distribusi Diagnosis Hama & Jamur' }) => {
+export const D3DiseaseDonut: React.FC<Props> = ({ stats, title = 'Jenis Penyakit yang Ditemukan' }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [selectedStat, setSelectedStat] = useState<DiseaseStat | null>(null);
@@ -23,9 +23,9 @@ export const D3DiseaseDonut: React.FC<Props> = ({ stats, title = 'Distribusi Dia
     if (!svgRef.current || !containerRef.current || stats.length === 0) return;
 
     const container = containerRef.current;
-    const width = container.clientWidth || 300;
-    const height = Math.min(260, width);
-    const radius = Math.min(width, height) / 2 - 16;
+    const width = container.clientWidth || 260;
+    const height = Math.min(180, width);
+    const radius = Math.min(width, height) / 2 - 10;
     const innerRadius = radius * 0.62;
 
     const svg = d3.select(svgRef.current);
@@ -101,32 +101,34 @@ export const D3DiseaseDonut: React.FC<Props> = ({ stats, title = 'Distribusi Dia
     centerGroup
       .append('text')
       .attr('y', 14)
-      .attr('font-size', '10px')
-      .attr('fill', '#64748b')
+      .attr('font-size', '12px')
+      .attr('fill', '#4A5A4E')
       .attr('font-weight', '600')
-      .text(selectedStat ? `${selectedStat.percentage}%` : 'Total Kasus');
+      .text(selectedStat ? `${selectedStat.percentage}%` : 'Total Daun');
   }, [stats, selectedStat]);
 
   return (
-    <div ref={containerRef} className="w-full bg-white rounded-xl p-4 border border-slate-200 shadow-sm flex flex-col items-center">
-      <h4 className="text-xs font-bold text-slate-600 uppercase tracking-wider mb-2 self-start">{title}</h4>
-      <div className="w-full flex flex-col sm:flex-row items-center justify-around gap-4">
-        <div className="w-48 h-48 flex items-center justify-center">
+    <div ref={containerRef} className="w-full bg-white rounded-xl p-3.5 border border-[#E6EAE4] flex flex-col">
+      <h3 className="text-sm font-bold text-[#14261C] mb-2">{title}</h3>
+      <div className="w-full flex flex-col sm:flex-row items-center justify-around gap-3">
+        <div className="w-36 h-36 flex items-center justify-center flex-shrink-0">
           <svg ref={svgRef} className="overflow-visible" />
         </div>
-        <div className="flex flex-col gap-2 w-full sm:w-auto">
+        <div className="flex flex-col gap-1 w-full">
           {stats.map((s, idx) => (
             <div
               key={idx}
               onMouseEnter={() => setSelectedStat(s)}
               onMouseLeave={() => setSelectedStat(null)}
-              className="flex items-center justify-between sm:justify-start gap-3 px-2 py-1 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+              className="flex items-center justify-between gap-3 px-2 py-1 rounded-lg [@media(hover:hover)]:hover:bg-[#F6F5F0] cursor-pointer"
             >
-              <div className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: s.color }}></span>
-                <span className="text-xs font-semibold text-slate-800">{s.name}</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: s.color }}></span>
+                <span className="text-xs font-medium text-[#14261C] truncate">{s.name}</span>
               </div>
-              <span className="text-xs font-bold text-slate-500">{s.count} ({s.percentage}%)</span>
+              <span className="text-xs font-bold text-[#3E5244] tabular-nums text-right flex-shrink-0">
+                {s.count} ({s.percentage}%)
+              </span>
             </div>
           ))}
         </div>

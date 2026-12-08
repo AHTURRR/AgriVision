@@ -15,7 +15,8 @@ export const INITIAL_USER: UserProfile = {
   id: 'usr-petani-001',
   name: 'Pak Sugiono / Bu Tani',
   email: 'turmudia946@gmail.com',
-  avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+  avatarUrl:
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><rect width='120' height='120' rx='24' fill='%23003b1b'/><circle cx='60' cy='46' r='22' fill='%237ffc97'/><path d='M24 106c6-22 22-34 36-34s30 12 36 34' fill='%237ffc97'/></svg>",
   role: 'Petani Lapangan',
   location: 'Kecamatan Temanggung, Jawa Tengah',
   farmName: 'Kebun Cabai Subur Makmur',

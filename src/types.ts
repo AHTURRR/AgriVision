@@ -1,4 +1,4 @@
-export type ActiveTab = 'beranda' | 'scan' | 'detail' | 'visualisasi' | 'edukasi' | 'akun';
+export type ActiveTab = 'beranda' | 'scan' | 'riwayat' | 'detail' | 'visualisasi' | 'edukasi' | 'akun';
 
 export interface UserProfile {
   id: string;
@@ -9,7 +9,7 @@ export interface UserProfile {
   location: string;
   farmName: string;
   isAuthenticated: boolean;
-  oauthProvider?: 'Google OAuth2' | 'AgriCloud OAuth2';
+  oauthProvider?: 'Google OAuth2' | 'AgriCloud OAuth2' | 'Sanctum Bearer';
   accessToken?: string;
   tokenExpiresAt?: number;
   scopes?: string[];

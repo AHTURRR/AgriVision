@@ -27,22 +27,21 @@ export const DataVisualizationScreen: React.FC<Props> = ({
   onUploadData,
 }) => {
   const [selectedBlock, setSelectedBlock] = useState<string>('Semua');
+  const [activeView, setActiveView] = useState<'grafik' | 'ringkasan' | 'petugas'>('grafik');
   const [activeMetrics, setActiveMetrics] = useState({
     leafMoisture: true,
     lesionRisk: true,
-    temp: true,
-    light: true,
+    temp: false,
+    light: false,
   });
   const [dragOver, setDragOver] = useState(false);
   const [uploadSuccessMsg, setUploadSuccessMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Filter telemetries by block
   const filteredData = telemetries.filter((t) =>
     selectedBlock === 'Semua' ? true : t.activeBlock === selectedBlock
   );
 
-  // Latest readings
   const latest = telemetries[telemetries.length - 1] || {
     leafMoisture: 72,
     lesionRiskScore: 65,
@@ -51,20 +50,20 @@ export const DataVisualizationScreen: React.FC<Props> = ({
     airHumidity: 75,
   };
 
-  // Aggregated disease stats for D3 Donut
+  const isHighRisk = latest.lesionRiskScore >= 70 || latest.leafMoisture >= 80;
+
   const diseaseStats: DiseaseStat[] = [
-    { name: 'Bercak Daun Cercospora', count: 28, percentage: 54, color: '#dc2626', category: 'Jamur' },
-    { name: 'Antraknosa Buah/Daun', count: 12, percentage: 23, color: '#d97706', category: 'Jamur' },
-    { name: 'Virus Kuning (Gemini)', count: 7, percentage: 13, color: '#eab308', category: 'Virus' },
-    { name: 'Daun Sehat Tanpa Gejala', count: 5, percentage: 10, color: '#16a34a', category: 'Sehat' },
+    { name: 'Bercak Daun Cercospora', count: 28, percentage: 54, color: '#C62828', category: 'Jamur' },
+    { name: 'Antraknosa Buah/Daun', count: 12, percentage: 23, color: '#D97706', category: 'Jamur' },
+    { name: 'Daun Kuning Keriting', count: 7, percentage: 13, color: '#CA8A04', category: 'Virus' },
+    { name: 'Daun Sehat', count: 5, percentage: 10, color: '#15803D', category: 'Sehat' },
   ];
 
-  // Block comparison data for D3 Bar chart
   const blockData = [
-    { blockName: 'Blok A (Utara)', healthScore: 88, infectedPercent: 12, treatedPercent: 90 },
-    { blockName: 'Blok B (Tengah)', healthScore: 64, infectedPercent: 36, treatedPercent: 65 },
-    { blockName: 'Blok C (Selatan)', healthScore: 78, infectedPercent: 22, treatedPercent: 80 },
-    { blockName: 'Blok D (Barat)', healthScore: 92, infectedPercent: 8, treatedPercent: 95 },
+    { blockName: 'Blok A', healthScore: 88, infectedPercent: 12, treatedPercent: 90 },
+    { blockName: 'Blok B', healthScore: 64, infectedPercent: 36, treatedPercent: 65 },
+    { blockName: 'Blok C', healthScore: 78, infectedPercent: 22, treatedPercent: 80 },
+    { blockName: 'Blok D', healthScore: 92, infectedPercent: 8, treatedPercent: 95 },
   ];
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -77,24 +76,22 @@ export const DataVisualizationScreen: React.FC<Props> = ({
     reader.onload = (evt) => {
       try {
         const text = evt.target?.result as string;
-        // Parse CSV or JSON
         if (file.name.endsWith('.json')) {
           const parsed = JSON.parse(text);
           if (Array.isArray(parsed)) {
             onUploadData(parsed);
-            setUploadSuccessMsg(`Berhasil mengunggah ${parsed.length} titik data sensor JSON!`);
+            setUploadSuccessMsg(`Berhasil menambahkan ${parsed.length} data kebun.`);
           }
         } else {
-          // Simple CSV parser
           const lines = text.split('\n').filter((l) => l.trim().length > 0);
           const newRows: SensorTelemetry[] = [];
           lines.slice(1).forEach((line, idx) => {
             const cols = line.split(',').map((c) => c.replace(/"/g, '').trim());
             if (cols.length >= 4) {
               newRows.push({
-                timestamp: cols[0] || `Upload-${idx + 1}`,
+                timestamp: cols[0] || `Data-${idx + 1}`,
                 timeVal: Date.now() + idx * 1000,
-                leafMoisture: parseFloat(cols[2]) || Math.floor(Math.random() * 30 + 60),
+                leafMoisture: parseFloat(cols[2]) || 72,
                 ambientTemp: parseFloat(cols[3]) || 28.0,
                 lightIndexLux: parseFloat(cols[4]) || 75,
                 airHumidity: parseFloat(cols[5]) || 70,
@@ -105,384 +102,353 @@ export const DataVisualizationScreen: React.FC<Props> = ({
           });
           if (newRows.length > 0) {
             onUploadData(newRows);
-            setUploadSuccessMsg(`Berhasil memuat ${newRows.length} baris data CSV ke D3.js!`);
+            setUploadSuccessMsg(`Berhasil memuat ${newRows.length} baris data kebun.`);
           } else {
-            setUploadSuccessMsg('File dimuat, format baris ditambahkan ke stream visualisasi.');
+            setUploadSuccessMsg('File belum berisi baris angka yang sesuai.');
           }
         }
-        setTimeout(() => setUploadSuccessMsg(null), 4000);
-      } catch (err) {
-        console.error('File parsing error:', err);
-        setUploadSuccessMsg('Gagal membaca file data. Pastikan format CSV/JSON valid.');
+        setTimeout(() => setUploadSuccessMsg(null), 3500);
+      } catch {
+        setUploadSuccessMsg('File tidak dapat dibaca. Gunakan file CSV atau JSON.');
       }
     };
     reader.readAsText(file);
   };
 
   return (
-    <div className="flex flex-col w-full max-w-5xl mx-auto gap-4 pb-12">
-      {/* Upload Notification Toast */}
+    <div className="flex flex-col w-full max-w-5xl mx-auto gap-3 pb-6">
       {uploadSuccessMsg && (
-        <div className="bg-[#14532d] text-white p-3.5 rounded-xl shadow-lg flex items-center justify-between border border-emerald-400/40">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#7ffc97] text-[20px]">check_circle</span>
-            <span className="text-xs sm:text-sm font-semibold">{uploadSuccessMsg}</span>
-          </div>
-          <button onClick={() => setUploadSuccessMsg(null)} className="text-white/80 hover:text-white">
-            <span className="material-symbols-outlined text-[18px]">close</span>
+        <div
+          role="status"
+          className="bg-[#123F23] text-white px-3.5 py-2.5 rounded-xl shadow-sm flex items-center justify-between gap-2 text-xs font-semibold"
+        >
+          <span>{uploadSuccessMsg}</span>
+          <button
+            type="button"
+            onClick={() => setUploadSuccessMsg(null)}
+            aria-label="Tutup pemberitahuan"
+            className="w-6 h-6 flex items-center justify-center rounded"
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">close</span>
           </button>
         </div>
       )}
 
-      {/* Header & Controls Bar */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#006e2d] text-[24px]">insights</span>
-            <h1 className="text-lg sm:text-xl font-bold text-[#003b1b]">
-              Visualisasi Data Lapangan Real-Time (D3.js)
-            </h1>
+      {/* 1. Compact Header + Conclusion Strip */}
+      <section className="bg-white rounded-2xl p-3.5 sm:p-4 border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h1 className="text-base sm:text-lg font-bold text-[#14261C]">
+            Kondisi Cuaca & Daun Kebun
+          </h1>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => exportToPDF(diagnostics, telemetries, user)}
+              className="h-8 px-2.5 rounded-xl bg-[#123F23] text-white text-xs font-bold flex items-center gap-1 btn-press"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[15px]">picture_as_pdf</span>
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportToCSV(diagnostics, telemetries, user)}
+              className="h-8 px-2.5 rounded-xl bg-[#F6F5F0] border border-[#DCE2DA] text-[#14261C] text-xs font-semibold flex items-center gap-1 btn-press"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[15px] text-[#123F23]">table_chart</span>
+              <span>CSV</span>
+            </button>
           </div>
-          <p className="text-xs text-[#404941] mt-0.5">
-            Streaming telemetri sensor iklim mikro, indeks kelembaban daun, & analisis risiko lesi jamur
+        </div>
+
+        <div
+          className={`rounded-xl px-3 py-2 border flex items-center gap-2.5 text-xs sm:text-sm ${
+            isHighRisk
+              ? 'bg-[#FDEBEC] border-[#F3C2C5] text-[#6E1715]'
+              : 'bg-[#EDF5EE] border-[#C8DEC9] text-[#123F23]'
+          }`}
+        >
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px] flex-shrink-0">
+            {isHighRisk ? 'warning' : 'check_circle'}
+          </span>
+          <p className="leading-snug">
+            <strong>{isHighRisk ? 'Waspada Jamur:' : 'Kondisi Aman:'}</strong>{' '}
+            {isHighRisk
+              ? 'Daun cukup basah hari ini. Kurangi siram dari atas daun sore hari & cek Blok B.'
+              : 'Kelembapan daun dan suhu terkendali. Aman untuk perawatan rutin.'}
           </p>
         </div>
+      </section>
 
-        {/* Action Buttons: Export PDF & CSV */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => exportToCSV(diagnostics, telemetries, user)}
-            className="h-10 px-3.5 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-xs"
-            title="Unduh data dalam format CSV"
-          >
-            <span className="material-symbols-outlined text-[18px] text-emerald-600">table_chart</span>
-            <span>Ekspor CSV</span>
-          </button>
-
-          <button
-            onClick={() => exportToPDF(diagnostics, telemetries, user)}
-            className="h-10 px-3.5 rounded-xl bg-[#003b1b] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#002b14] transition-colors shadow-xs"
-            title="Cetak Laporan PDF Resmi"
-          >
-            <span className="material-symbols-outlined text-[18px] text-[#7ffc97]">picture_as_pdf</span>
-            <span>Ekspor PDF</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Real-time KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Card 1: Kelembaban Daun */}
-        <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs flex items-center justify-between">
+      {/* 2. Four Compact Metric Tiles */}
+      <section className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+        <div className="bg-white rounded-xl px-3 py-2.5 border border-[#DCE2DA] flex items-center justify-between gap-2">
           <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-              Kelembaban Daun
+            <span className="text-[11px] font-semibold text-[#4A5A4E] block">Basah Daun</span>
+            <span className="text-lg sm:text-xl font-bold text-[#14261C] tabular-nums">
+              {latest.leafMoisture}%
             </span>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-2xl font-bold text-[#14532d]">{latest.leafMoisture}%</span>
-              <span className="text-[10px] text-slate-400">Sensor WL-1</span>
-            </div>
-            <span className="text-[10px] text-emerald-600 font-semibold">Basah • Spora Aktif</span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[22px]">water_drop</span>
-          </div>
-        </div>
-
-        {/* Card 2: Skor Risiko Jamur */}
-        <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-              Risiko Cercospora
-            </span>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-2xl font-bold text-rose-600">{latest.lesionRiskScore}%</span>
-              <span className="text-[10px] text-slate-400">Tinggi</span>
-            </div>
-            <span className="text-[10px] text-rose-600 font-semibold">Perlu Pemantauan</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[22px]">warning</span>
-          </div>
-        </div>
-
-        {/* Card 3: Suhu Lingkungan */}
-        <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-              Suhu Mikro Lahan
-            </span>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-2xl font-bold text-amber-700">
-                {latest.ambientTemp.toFixed(1)}°C
-              </span>
-              <span className="text-[10px] text-slate-400">RH {latest.airHumidity}%</span>
-            </div>
-            <span className="text-[10px] text-amber-700 font-semibold">Cerah Optimal</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[22px]">thermostat</span>
-          </div>
-        </div>
-
-        {/* Card 4: Indeks Cahaya */}
-        <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-              Radiasi Cahaya
-            </span>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-2xl font-bold text-sky-700">{latest.lightIndexLux}</span>
-              <span className="text-[10px] text-slate-400">kLux</span>
-            </div>
-            <span className="text-[10px] text-sky-700 font-semibold">Optimal Fotosintesis</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center">
-            <span className="material-symbols-outlined text-[22px]">wb_sunny</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Real-time Stream Control Deck */}
-      <div className="bg-[#e9edff] rounded-2xl p-3.5 sm:p-4 border border-indigo-100 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          {/* Play/Pause streaming */}
-          <button
-            onClick={() => setIsStreaming(!isStreaming)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs ${
-              isStreaming
-                ? 'bg-rose-600 text-white hover:bg-rose-700'
-                : 'bg-[#14532d] text-white hover:bg-[#003b1b]'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">
-              {isStreaming ? 'pause' : 'play_arrow'}
-            </span>
-            <span>{isStreaming ? 'Jeda Streaming Real-Time' : 'Mulai Streaming Sensor'}</span>
-          </button>
-
-          {/* Speed picker */}
-          <div className="flex items-center bg-white rounded-xl border border-slate-200 p-0.5 text-xs">
-            <button
-              onClick={() => setStreamSpeed(1000)}
-              className={`px-2 py-1 rounded-lg font-bold ${
-                streamSpeed === 1000 ? 'bg-[#14532d] text-white' : 'text-slate-600 hover:text-black'
-              }`}
-            >
-              1d
-            </button>
-            <button
-              onClick={() => setStreamSpeed(2000)}
-              className={`px-2 py-1 rounded-lg font-bold ${
-                streamSpeed === 2000 ? 'bg-[#14532d] text-white' : 'text-slate-600 hover:text-black'
-              }`}
-            >
-              2d
-            </button>
-            <button
-              onClick={() => setStreamSpeed(5000)}
-              className={`px-2 py-1 rounded-lg font-bold ${
-                streamSpeed === 5000 ? 'bg-[#14532d] text-white' : 'text-slate-600 hover:text-black'
-              }`}
-            >
-              5d
-            </button>
-          </div>
-        </div>
-
-        {/* Filter Blok */}
-        <div className="flex items-center gap-2 text-xs">
-          <span className="font-bold text-[#14532d]">Filter Blok:</span>
-          <select
-            value={selectedBlock}
-            onChange={(e) => setSelectedBlock(e.target.value)}
-            className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            <option value="Semua">Semua Blok Lahan</option>
-            <option value="Blok A">Blok A (Utara)</option>
-            <option value="Blok B">Blok B (Tengah - Terinfeksi)</option>
-            <option value="Blok C">Blok C (Selatan)</option>
-          </select>
-        </div>
-
-        {/* Metric Toggles */}
-        <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold">
-          <button
-            onClick={() =>
-              setActiveMetrics((p) => ({ ...p, leafMoisture: !p.leafMoisture }))
-            }
-            className={`px-2.5 py-1 rounded-lg border flex items-center gap-1 transition-all ${
-              activeMetrics.leafMoisture
-                ? 'bg-emerald-100 border-emerald-400 text-emerald-800'
-                : 'bg-white border-slate-200 text-slate-400 opacity-60'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-            Kelembaban
-          </button>
-
-          <button
-            onClick={() =>
-              setActiveMetrics((p) => ({ ...p, lesionRisk: !p.lesionRisk }))
-            }
-            className={`px-2.5 py-1 rounded-lg border flex items-center gap-1 transition-all ${
-              activeMetrics.lesionRisk
-                ? 'bg-rose-100 border-rose-400 text-rose-800'
-                : 'bg-white border-slate-200 text-slate-400 opacity-60'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-rose-600"></span>
-            Risiko Lesi
-          </button>
-
-          <button
-            onClick={() => setActiveMetrics((p) => ({ ...p, temp: !p.temp }))}
-            className={`px-2.5 py-1 rounded-lg border flex items-center gap-1 transition-all ${
-              activeMetrics.temp
-                ? 'bg-amber-100 border-amber-400 text-amber-800'
-                : 'bg-white border-slate-200 text-slate-400 opacity-60'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-            Suhu
-          </button>
-
-          <button
-            onClick={() => setActiveMetrics((p) => ({ ...p, light: !p.light }))}
-            className={`px-2.5 py-1 rounded-lg border flex items-center gap-1 transition-all ${
-              activeMetrics.light
-                ? 'bg-sky-100 border-sky-400 text-sky-800'
-                : 'bg-white border-slate-200 text-slate-400 opacity-60'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-sky-500"></span>
-            Cahaya
-          </button>
-        </div>
-      </div>
-
-      {/* Main D3 Real-Time Chart Card */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm sm:text-base font-bold text-[#141b2b] flex items-center gap-1.5">
-            <span>Grafik Multi-Sensor Time-Series D3.js</span>
-            <span className="text-[11px] font-normal text-slate-500">({filteredData.length} data point aktif)</span>
-          </h2>
-          <span className="text-[11px] text-slate-500">Arahkan kursor / sentuh grafik untuk inspeksi nilai</span>
-        </div>
-
-        <D3RealTimeChart data={filteredData} activeMetrics={activeMetrics} />
-      </div>
-
-      {/* Sub-Charts Layout: Donut & Bar Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <D3DiseaseDonut stats={diseaseStats} />
-        <D3BlockComparison data={blockData} />
-      </div>
-
-      {/* File Upload Dropzone (for CSV / JSON datasets) */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragOver(false);
-          if (e.dataTransfer.files?.[0]) parseDataFile(e.dataTransfer.files[0]);
-        }}
-        onClick={() => fileInputRef.current?.click()}
-        className={`w-full rounded-2xl border-2 border-dashed p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
-          dragOver
-            ? 'border-[#006e2d] bg-emerald-50'
-            : 'border-slate-300 bg-white hover:border-[#006e2d] hover:bg-[#f9f9ff]'
-        }`}
-      >
-        <input
-          type="file"
-          ref={fileInputRef}
-          onChange={handleFileUpload}
-          accept=".csv,.json,text/csv"
-          className="hidden"
-        />
-        <div className="w-12 h-12 rounded-2xl bg-[#e9edff] text-[#003b1b] flex items-center justify-center mb-2 shadow-xs">
-          <span className="material-symbols-outlined text-[28px]">upload_file</span>
-        </div>
-        <h3 className="text-sm font-bold text-[#141b2b]">
-          Unggah File Dataset Baru (CSV / JSON)
-        </h3>
-        <p className="text-xs text-[#404941] mt-0.5 max-w-md leading-relaxed">
-          Tarik & lepas file data sensor perkebunan Anda ke sini, atau klik untuk memilih file dari komputer / ponsel. D3.js akan memetakan data secara instan.
-        </p>
-        <span className="text-[11px] font-bold text-[#006e2d] mt-2 underline">
-          Pilih Dokumen CSV / JSON
-        </span>
-      </div>
-
-      {/* Raw Data Log Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-[#141b2b]">Tabel Log Pembacaan Sensor Terkini</h3>
-            <p className="text-xs text-slate-500">Tercatat oleh modul stasiun cuaca & pemindai AI di lapangan</p>
-          </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800">
-            {filteredData.length} Baris
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px] text-[#123F23]">
+            water_drop
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-700">
-            <thead className="bg-[#f8fafc] text-slate-700 font-bold border-b border-slate-200 text-[11px]">
-              <tr>
-                <th className="py-2.5 px-4">Waktu</th>
-                <th className="py-2.5 px-4">Blok</th>
-                <th className="py-2.5 px-4">Kelembaban Daun</th>
-                <th className="py-2.5 px-4">Risiko Spora</th>
-                <th className="py-2.5 px-4">Suhu</th>
-                <th className="py-2.5 px-4">Cahaya</th>
-                <th className="py-2.5 px-4">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredData.slice(-8).reverse().map((row, idx) => (
-                <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                  <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">
-                    {row.timestamp}
-                  </td>
-                  <td className="py-2.5 px-4">{row.activeBlock}</td>
-                  <td className="py-2.5 px-4">
-                    <span className="font-bold text-emerald-700">{row.leafMoisture}%</span>
-                  </td>
-                  <td className="py-2.5 px-4">
-                    <span
-                      className={`font-bold ${
-                        row.lesionRiskScore > 75 ? 'text-rose-600' : 'text-amber-600'
-                      }`}
-                    >
-                      {row.lesionRiskScore}%
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-4">{row.ambientTemp.toFixed(1)}°C</td>
-                  <td className="py-2.5 px-4">{row.lightIndexLux} klux</td>
-                  <td className="py-2.5 px-4">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        row.lesionRiskScore > 75
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {row.lesionRiskScore > 75 ? 'Perlu Waspada' : 'Normal'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="bg-white rounded-xl px-3 py-2.5 border border-[#DCE2DA] flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-semibold text-[#4A5A4E] block">Bahaya Jamur</span>
+            <span className="text-lg sm:text-xl font-bold text-[#8A1F1D] tabular-nums">
+              {latest.lesionRiskScore}%
+            </span>
+          </div>
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px] text-[#8A1F1D]">
+            coronavirus
+          </span>
         </div>
-      </div>
+
+        <div className="bg-white rounded-xl px-3 py-2.5 border border-[#DCE2DA] flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-semibold text-[#4A5A4E] block">Suhu Udara</span>
+            <span className="text-lg sm:text-xl font-bold text-[#14261C] tabular-nums">
+              {latest.ambientTemp.toFixed(1)}°C
+            </span>
+          </div>
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px] text-[#956400]">
+            thermostat
+          </span>
+        </div>
+
+        <div className="bg-white rounded-xl px-3 py-2.5 border border-[#DCE2DA] flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-semibold text-[#4A5A4E] block">Sinar Matahari</span>
+            <span className="text-lg sm:text-xl font-bold text-[#14261C] tabular-nums">
+              {latest.lightIndexLux}
+            </span>
+          </div>
+          <span aria-hidden="true" className="material-symbols-outlined text-[20px] text-[#17537A]">
+            wb_sunny
+          </span>
+        </div>
+      </section>
+
+      {/* 3. Tabbed Visualization Deck (Eliminates Long Vertical Scrolling!) */}
+      <section className="bg-white rounded-2xl p-3.5 border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] flex flex-col gap-3">
+        {/* View Switcher Tabs */}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F2F1EC] border border-[#E2E5DF]">
+          <button
+            type="button"
+            onClick={() => setActiveView('grafik')}
+            className={`h-9 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 btn-press ${
+              activeView === 'grafik' ? 'bg-[#123F23] text-white' : 'text-[#3E5244]'
+            }`}
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">show_chart</span>
+            <span className="truncate">Grafik Waktu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView('ringkasan')}
+            className={`h-9 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 btn-press ${
+              activeView === 'ringkasan' ? 'bg-[#123F23] text-white' : 'text-[#3E5244]'
+            }`}
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">pie_chart</span>
+            <span className="truncate">Penyakit & Petak</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView('petugas')}
+            className={`h-9 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 btn-press ${
+              activeView === 'petugas' ? 'bg-[#123F23] text-white' : 'text-[#3E5244]'
+            }`}
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">table_rows</span>
+            <span className="truncate">Tabel Petugas</span>
+          </button>
+        </div>
+
+        {/* Tab 1: Real-time Line Chart */}
+        {activeView === 'grafik' && (
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Pilih Petak Kebun"
+                  value={selectedBlock}
+                  onChange={(e) => setSelectedBlock(e.target.value)}
+                  className="h-8 bg-[#F6F5F0] border border-[#DCE2DA] rounded-lg px-2.5 text-xs font-bold text-[#14261C]"
+                >
+                  <option value="Semua">Semua Petak</option>
+                  <option value="Blok A">Blok A</option>
+                  <option value="Blok B">Blok B</option>
+                  <option value="Blok C">Blok C</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setIsStreaming(!isStreaming)}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold border flex items-center gap-1 btn-press ${
+                    isStreaming
+                      ? 'bg-[#F6F5F0] border-[#DCE2DA] text-[#14261C]'
+                      : 'bg-[#123F23] border-[#123F23] text-white'
+                  }`}
+                >
+                  <span aria-hidden="true" className="material-symbols-outlined text-[15px]">
+                    {isStreaming ? 'pause' : 'play_arrow'}
+                  </span>
+                  <span>{isStreaming ? 'Jeda' : 'Mulai'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { key: 'leafMoisture' as const, label: 'Basah', dot: 'bg-[#16a34a]' },
+                  { key: 'lesionRisk' as const, label: 'Jamur', dot: 'bg-[#dc2626]' },
+                  { key: 'temp' as const, label: 'Suhu', dot: 'bg-[#f59e0b]' },
+                  { key: 'light' as const, label: 'Cahaya', dot: 'bg-[#0ea5e9]' },
+                ].map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setActiveMetrics((p) => ({ ...p, [m.key]: !p[m.key] }))}
+                    aria-pressed={activeMetrics[m.key]}
+                    className={`h-7 px-2 rounded-lg border text-[11px] font-bold flex items-center gap-1 btn-press ${
+                      activeMetrics[m.key]
+                        ? 'bg-[#F6F5F0] border-[#123F23] text-[#14261C]'
+                        : 'bg-white border-[#E6EAE4] text-[#7A877D]'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${m.dot}`}></span>
+                    <span>{m.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <D3RealTimeChart data={filteredData} activeMetrics={activeMetrics} />
+          </div>
+        )}
+
+        {/* Tab 2: Disease Donut & Block Comparison Side by Side */}
+        {activeView === 'ringkasan' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <D3DiseaseDonut stats={diseaseStats} />
+            <D3BlockComparison data={blockData} />
+          </div>
+        )}
+
+        {/* Tab 3: Officer Data Upload & Compact Table */}
+        {activeView === 'petugas' && (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap bg-[#F6F5F0] p-2.5 rounded-xl border border-[#E6EAE4]">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-[#3E5244]">Kecepatan:</span>
+                {[
+                  { ms: 1000, label: '1d' },
+                  { ms: 2000, label: '2d' },
+                  { ms: 5000, label: '5d' },
+                ].map((opt) => (
+                  <button
+                    key={opt.ms}
+                    type="button"
+                    onClick={() => setStreamSpeed(opt.ms)}
+                    className={`h-7 px-2.5 rounded-lg text-xs font-bold border btn-press ${
+                      streamSpeed === opt.ms
+                        ? 'bg-[#123F23] border-[#123F23] text-white'
+                        : 'bg-white border-[#DCE2DA] text-[#3E5244]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  if (e.dataTransfer.files?.[0]) parseDataFile(e.dataTransfer.files[0]);
+                }}
+              >
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileUpload}
+                  accept=".csv,.json,text/csv"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`h-8 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 btn-press ${
+                    dragOver
+                      ? 'border-[#123F23] bg-[#EDF5EE] text-[#123F23]'
+                      : 'border-[#DCE2DA] bg-white text-[#123F23]'
+                  }`}
+                >
+                  <span aria-hidden="true" className="material-symbols-outlined text-[16px]">upload_file</span>
+                  <span>Unggah CSV / JSON</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-[#E6EAE4]">
+              <table className="w-full text-xs text-[#14261C]">
+                <thead className="bg-[#F6F5F0] text-[#3E5244] font-bold border-b border-[#E6EAE4]">
+                  <tr>
+                    <th className="py-2 px-3 text-left">Jam</th>
+                    <th className="py-2 px-3 text-left">Petak</th>
+                    <th className="py-2 px-3 text-right">Basah</th>
+                    <th className="py-2 px-3 text-right">Jamur</th>
+                    <th className="py-2 px-3 text-right">Suhu</th>
+                    <th className="py-2 px-3 text-left">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6EAE4] tabular-nums">
+                  {filteredData
+                    .slice(-6)
+                    .reverse()
+                    .map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 px-3 font-semibold">{row.timestamp}</td>
+                        <td className="py-2 px-3">{row.activeBlock}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-[#123F23]">
+                          {row.leafMoisture}%
+                        </td>
+                        <td
+                          className={`py-2 px-3 text-right font-bold ${
+                            row.lesionRiskScore > 75 ? 'text-[#8A1F1D]' : 'text-[#956400]'
+                          }`}
+                        >
+                          {row.lesionRiskScore}%
+                        </td>
+                        <td className="py-2 px-3 text-right">{row.ambientTemp.toFixed(1)}°C</td>
+                        <td className="py-2 px-3">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              row.lesionRiskScore > 75
+                                ? 'bg-[#FDEBEC] text-[#8A1F1D]'
+                                : 'bg-[#EDF5EE] text-[#123F23]'
+                            }`}
+                          >
+                            {row.lesionRiskScore > 75 ? 'Waspada' : 'Aman'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

@@ -1,349 +1,337 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { exportToCSV, exportToPDF } from '../utils/exportReport';
+import { verifyDiagnosis } from '../utils/api';
 import { ActiveTab, DiagnosticRecord, SensorTelemetry, UserProfile } from '../types';
+
+const USE_API = !!(import.meta.env.VITE_API_BASE_URL);
 
 interface Props {
   diagnosis: DiagnosticRecord;
   setActiveTab: (tab: ActiveTab) => void;
   telemetries: SensorTelemetry[];
   user: UserProfile;
+  onVerify?: (diagnosisId: string, feedback: 'Sesuai' | 'Ragu' | 'Beda') => void;
 }
 
-export const DetailScreen: React.FC<Props> = ({ diagnosis, setActiveTab, telemetries, user }) => {
+export const DetailScreen: React.FC<Props> = ({
+  diagnosis,
+  setActiveTab,
+  telemetries,
+  user,
+  onVerify,
+}) => {
   const [heatmapVisible, setHeatmapVisible] = useState(true);
-  const [feedback, setFeedback] = useState<'Sesuai' | 'Ragu' | 'Beda' | null>(diagnosis.feedback || null);
+  const [activeSection, setActiveSection] = useState<'langkah' | 'gejala'>('langkah');
+  const [feedback, setFeedback] = useState<'Sesuai' | 'Ragu' | 'Beda' | null>(
+    diagnosis.feedback || null
+  );
   const [isSaved, setIsSaved] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const handleFarmerVote = (type: 'Sesuai' | 'Ragu' | 'Beda') => {
+  useEffect(() => {
+    setFeedback(diagnosis.feedback || null);
+    setIsSaved(false);
+  }, [diagnosis.id, diagnosis.feedback]);
+
+  const handleFarmerVote = async (type: 'Sesuai' | 'Ragu' | 'Beda') => {
     setFeedback(type);
-    setToastMessage(`Terima kasih! Verifikasi ${type} berhasil dicatat.`);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+    onVerify?.(diagnosis.id, type);
 
-  const handleSave = () => {
-    setIsSaved(true);
-    setToastMessage('Catatan diagnosa berhasil disimpan ke Riwayat Kebun!');
-    setTimeout(() => setToastMessage(null), 3000);
+    if (USE_API) {
+      const statusMap: Record<'Sesuai' | 'Ragu' | 'Beda', 'confirmed' | 'uncertain' | 'different'> =
+        {
+          Sesuai: 'confirmed',
+          Ragu: 'uncertain',
+          Beda: 'different',
+        };
+      try {
+        const token = localStorage.getItem('agrivision_auth_token') || undefined;
+        await verifyDiagnosis(diagnosis.id, statusMap[type], { token });
+      } catch (err) {
+        console.warn('Verification stored locally; backend sync skipped:', err);
+      }
+    }
   };
 
   return (
-    <div className="flex flex-col w-full max-w-xl mx-auto pb-10">
-      {/* Toast */}
-      {toastMessage && (
-        <div className="fixed top-20 inset-x-4 max-w-md mx-auto z-50 bg-[#14532d] text-white p-3.5 rounded-xl shadow-xl flex items-center gap-2 border border-emerald-400/40 animate-in fade-in slide-in-from-top-4">
-          <span className="material-symbols-outlined text-[#7ffc97] text-[20px]">task_alt</span>
-          <span className="text-xs sm:text-sm font-semibold flex-1">{toastMessage}</span>
-          <button onClick={() => setToastMessage(null)} className="text-white/80 hover:text-white">
-            <span className="material-symbols-outlined text-[18px]">close</span>
-          </button>
-        </div>
-      )}
-
-      {/* Screen Header Bar */}
-      <div className="flex items-center justify-between py-2 mb-2">
+    <div className="flex flex-col w-full max-w-5xl mx-auto gap-3 pb-6">
+      {/* Compact Top Toolbar */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <button
-          onClick={() => setActiveTab('beranda')}
-          className="w-10 h-10 -ml-1 flex items-center justify-center text-[#003b1b] rounded-full hover:bg-slate-100 transition-colors"
-          title="Kembali ke Beranda"
+          type="button"
+          onClick={() => setActiveTab('riwayat')}
+          className="h-9 px-3 rounded-xl bg-white border border-[#DCE2DA] text-[#14261C] text-xs font-bold flex items-center gap-1.5 btn-press"
         >
-          <span className="material-symbols-outlined text-[24px]">arrow_back</span>
-        </button>
-        <h1 className="text-base sm:text-lg font-bold text-[#003b1b] flex-1 text-center truncate pr-8">
-          Hasil Diagnosa Detail
-        </h1>
-      </div>
-
-      {/* Dynamic Session Bar */}
-      <div className="bg-[#f1f3ff] rounded-2xl p-3 sm:p-3.5 flex items-center justify-between shadow-xs border border-indigo-50 mb-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="material-symbols-outlined text-[#006e2d] text-[20px] flex-shrink-0 material-symbols-filled">
-            verified
+          <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+            arrow_back
           </span>
-          <p className="text-xs sm:text-sm text-[#141b2b] truncate">
-            Sesi Analisis: <span className="font-bold text-[#003b1b]">{diagnosis.sessionTitle}</span>
-          </p>
-        </div>
-        <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#7ffc97] text-[#002109] font-bold flex-shrink-0">
-          {diagnosis.timeAgo}
-        </span>
-      </div>
-
-      {/* Hero Photo with AI Heatmap Inspection */}
-      <div className="relative w-full rounded-2xl overflow-hidden shadow-md bg-slate-900 border border-slate-200">
-        <img
-          alt="Foto daun cabai teranalisis"
-          className="w-full h-72 sm:h-80 object-cover block"
-          src={diagnosis.image}
-        />
-
-        {/* Gradient Scrim */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/30 pointer-events-none"></div>
-
-        {/* Top Overlay Tags */}
-        <div className="absolute top-3 left-3 right-3 flex items-center justify-between z-10">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#003b1b]/80 backdrop-blur-md text-white shadow-xs">
-            <span className="material-symbols-outlined text-[16px]">visibility</span>
-            <span className="text-[11px] font-bold uppercase tracking-wider">Deteksi Lesi AI</span>
-          </div>
-
-          <button
-            onClick={() => setHeatmapVisible(!heatmapVisible)}
-            className="h-8 px-3 rounded-full bg-white/90 backdrop-blur-md text-[#003b1b] text-xs font-bold shadow-xs flex items-center gap-1 active:scale-95 transition-transform"
-          >
-            <span className="material-symbols-outlined text-[16px]">
-              {heatmapVisible ? 'layers' : 'layers_clear'}
-            </span>
-            <span>{heatmapVisible ? 'Sorotan Aktif' : 'Foto Polos'}</span>
-          </button>
-        </div>
-
-        {/* Bounding Box / Lesion Heatmap Simulation */}
-        {heatmapVisible && (
-          <div className="absolute inset-0 pointer-events-none transition-opacity duration-300">
-            {/* Main Symptom Target Circle */}
-            <div
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full bg-rose-500/20 flex items-center justify-center animate-pulse"
-              style={{ top: diagnosis.heatmapCoords.top, left: diagnosis.heatmapCoords.left }}
-            >
-              <div className="w-16 h-16 rounded-full bg-rose-500/30 shadow-[0_0_24px_rgba(220,38,38,0.6)] flex items-center justify-center">
-                <span className="material-symbols-outlined text-white text-[20px] drop-shadow">
-                  filter_center_focus
-                </span>
-              </div>
-            </div>
-
-            {/* Coordinate Badge */}
-            <div
-              className="absolute bg-white/95 text-[#141b2b] px-2 py-1 rounded-lg shadow-md flex items-center gap-1.5 border border-rose-200"
-              style={{ top: '48%', left: '56%' }}
-            >
-              <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping"></span>
-              <span className="text-[11px] font-bold text-rose-600">{diagnosis.heatmapCoords.label}</span>
-            </div>
-          </div>
-        )}
-
-        {/* Bottom Overlay Note */}
-        <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white text-xs z-10">
-          <p className="opacity-90 flex items-center gap-1">
-            <span className="material-symbols-outlined text-[15px]">photo_camera</span>
-            Kamera Lapangan 12MP • Jarak 18cm
-          </p>
-          <span className="bg-black/50 px-2 py-0.5 rounded backdrop-blur-xs font-semibold">
-            Fokus Jelas
-          </span>
-        </div>
-      </div>
-
-      {/* Primary AI Result Header Card */}
-      <div className="mt-3 bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs flex flex-col gap-3">
-        {/* Cautionary Humility Chip */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#e1e8fd] text-[#404941]">
-            <span className="material-symbols-outlined text-[16px] text-amber-700">psychology</span>
-            <span className="text-[11px] font-semibold">Indikasi Awal AI (Bukan Vonis Mutlak)</span>
-          </div>
-
-          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#7ffc97] text-[#002109]">
-            <span className="material-symbols-outlined text-[16px] material-symbols-filled">
-              check_circle
-            </span>
-            <span className="text-[11px] font-bold">{diagnosis.confidence}% Keyakinan</span>
-          </div>
-        </div>
-
-        {/* Disease Name */}
-        <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-[#003b1b] tracking-tight">
-            {diagnosis.diseaseName}
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 italic mt-0.5">{diagnosis.latinName}</p>
-        </div>
-
-        {/* Confidence Explainability Accordion */}
-        <div className="bg-[#e9edff] rounded-xl p-3 flex items-start gap-3 border border-indigo-100">
-          <div className="w-8 h-8 rounded-full bg-[#006e2d] text-white flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
-            <span className="material-symbols-outlined text-[18px]">lightbulb</span>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <h4 className="text-xs sm:text-sm font-bold text-[#003b1b]">
-              Apa arti {diagnosis.confidence}% Keyakinan?
-            </h4>
-            <p className="text-xs text-[#404941] leading-relaxed">
-              AI mencocokkan kemiripan bentuk bercak bundar dan lingkaran tepi pada foto daun ini dengan ribuan riwayat kasus terverifikasi. Kondisi cuaca dan kebun Anda tetap menjadi faktor penentu utama.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Section: Why Did AI Give This Result? */}
-      <div className="mt-5">
-        <div className="flex items-center justify-between pb-1.5">
-          <div className="flex items-center gap-2">
-            <div className="w-2.5 h-5 rounded-full bg-[#003b1b]"></div>
-            <h3 className="text-base font-bold text-[#141b2b]">Kenapa AI Mendeteksi Ini?</h3>
-          </div>
-          <span className="text-xs text-slate-500 font-medium">3 Ciri Ditemukan</span>
-        </div>
-
-        <div className="flex flex-col gap-2 mt-1.5">
-          {diagnosis.symptoms.map((symp) => (
-            <div
-              key={symp.number}
-              className="bg-white rounded-xl p-3.5 border border-slate-200/80 shadow-xs flex items-start gap-3"
-            >
-              <div className="w-7 h-7 rounded-lg bg-[#e9edff] flex items-center justify-center text-[#003b1b] font-bold text-sm flex-shrink-0">
-                {symp.number}
-              </div>
-              <div className="flex flex-col">
-                <p className="text-xs sm:text-sm font-semibold text-[#141b2b]">{symp.title}</p>
-                <p className="text-xs text-[#404941] mt-0.5 leading-relaxed">{symp.description}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Section: Limitations of AI */}
-      <div className="mt-4 bg-[#e1e8fd] rounded-2xl p-4 flex flex-col gap-1 border border-indigo-100">
-        <div className="flex items-center gap-2 text-amber-800">
-          <span className="material-symbols-outlined text-[20px]">info</span>
-          <h4 className="text-xs sm:text-sm font-bold text-[#141b2b]">Batasan Analisis AI Hari Ini</h4>
-        </div>
-        <p className="text-xs text-[#404941] leading-relaxed mt-0.5">{diagnosis.limitations}</p>
-      </div>
-
-      {/* Section: Recommended Immediate Action Steps */}
-      <div className="mt-5">
-        <div className="flex items-center gap-2 pb-1.5">
-          <div className="w-2.5 h-5 rounded-full bg-[#006e2d]"></div>
-          <h3 className="text-base font-bold text-[#141b2b]">Langkah Mandiri di Kebun</h3>
-        </div>
-
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs mt-1.5 flex flex-col gap-3.5">
-          {diagnosis.steps.map((step) => (
-            <div key={step.letter} className="flex items-start gap-3">
-              <div className="w-7 h-7 rounded-full bg-[#b1f2be] text-[#00210d] flex items-center justify-center flex-shrink-0 font-bold text-xs">
-                {step.letter}
-              </div>
-              <div className="flex flex-col">
-                <span className="text-xs sm:text-sm font-semibold text-[#141b2b]">{step.title}</span>
-                <span className="text-xs text-[#404941] leading-relaxed mt-0.5">
-                  {step.description}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Interactive Feedback / Farmer Crowdsourced Validation */}
-      <div className="mt-5 bg-[#e9edff] rounded-2xl p-4 sm:p-5 border border-indigo-100 shadow-xs text-center flex flex-col items-center gap-2.5">
-        <div className="w-11 h-11 rounded-full bg-[#96d5a3] text-[#12512c] flex items-center justify-center shadow-xs">
-          <span className="material-symbols-outlined text-[24px]">rate_review</span>
-        </div>
-
-        <div className="flex flex-col items-center">
-          <h4 className="text-sm sm:text-base font-bold text-[#003b1b]">
-            Verifikasi Anda Sangat Berharga
-          </h4>
-          <p className="text-xs text-[#404941] mt-1 max-w-xs leading-relaxed">
-            Apakah indikasi bercak Cercospora ini sesuai dengan pengamatan mata Anda di bedengan?
-          </p>
-        </div>
-
-        {/* 3 Friendly Big Touch Buttons */}
-        <div className="grid grid-cols-3 gap-2 w-full pt-1">
-          <button
-            onClick={() => handleFarmerVote('Sesuai')}
-            className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all flex flex-col items-center gap-1 ${
-              feedback === 'Sesuai'
-                ? 'bg-[#006e2d] text-white ring-2 ring-emerald-300'
-                : 'bg-white text-[#141b2b] hover:bg-emerald-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[20px]">thumb_up</span>
-            <span>Sesuai</span>
-          </button>
-
-          <button
-            onClick={() => handleFarmerVote('Ragu')}
-            className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all flex flex-col items-center gap-1 ${
-              feedback === 'Ragu'
-                ? 'bg-amber-600 text-white ring-2 ring-amber-300'
-                : 'bg-white text-[#141b2b] hover:bg-amber-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[20px]">help</span>
-            <span>Ragu</span>
-          </button>
-
-          <button
-            onClick={() => handleFarmerVote('Beda')}
-            className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all flex flex-col items-center gap-1 ${
-              feedback === 'Beda'
-                ? 'bg-[#ba1a1a] text-white ring-2 ring-rose-300'
-                : 'bg-white text-[#141b2b] hover:bg-rose-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[20px]">close</span>
-            <span>Beda</span>
-          </button>
-        </div>
-
-        {feedback && (
-          <div className="py-2 px-3 rounded-xl bg-[#7ffc97] text-[#002109] w-full flex items-center justify-center gap-2 mt-1">
-            <span className="material-symbols-outlined text-[18px]">check</span>
-            <span className="text-xs font-bold">Status: Diverifikasi {feedback} oleh Petani</span>
-          </div>
-        )}
-      </div>
-
-      {/* Primary Call To Actions (Bottom Stack) */}
-      <div className="mt-5 flex flex-col gap-2.5">
-        {/* Action 1: Call PPL / Field Officer */}
-        <a
-          href="tel:08123456789"
-          className="w-full h-13 rounded-2xl bg-[#003b1b] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:bg-[#002b14] active:scale-[0.99] transition-all"
-        >
-          <span className="material-symbols-outlined text-[22px]">support_agent</span>
-          <span>Konsultasi Petugas Lapangan (PPL)</span>
-        </a>
-
-        {/* Action 2: Save to Plant Journal */}
-        <button
-          onClick={handleSave}
-          disabled={isSaved}
-          className={`w-full h-13 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all ${
-            isSaved
-              ? 'bg-[#7ffc97] text-[#002109]'
-              : 'bg-[#dce2f7] text-[#003b1b] hover:bg-[#cfd7f5] active:scale-[0.99]'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[22px]">
-            {isSaved ? 'task_alt' : 'bookmark_add'}
-          </span>
-          <span>{isSaved ? 'Tersimpan di Riwayat Kebun' : 'Simpan ke Catatan Kebun'}</span>
+          <span>Catatan</span>
         </button>
 
-        {/* Action 3: Direct Export PDF & CSV */}
-        <div className="grid grid-cols-2 gap-2 mt-1">
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={() => exportToPDF([diagnosis], telemetries, user)}
-            className="h-11 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 transition-colors shadow-xs"
+            className="h-9 px-2.5 rounded-xl bg-white border border-[#DCE2DA] text-[#14261C] text-xs font-semibold flex items-center gap-1 btn-press"
           >
-            <span className="material-symbols-outlined text-[18px] text-rose-600">picture_as_pdf</span>
-            <span>Ekspor PDF</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-[#8A1F1D]">
+              picture_as_pdf
+            </span>
+            <span>PDF</span>
           </button>
+
           <button
+            type="button"
             onClick={() => exportToCSV([diagnosis], telemetries, user)}
-            className="h-11 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50 transition-colors shadow-xs"
+            className="h-9 px-2.5 rounded-xl bg-white border border-[#DCE2DA] text-[#14261C] text-xs font-semibold flex items-center gap-1 btn-press"
           >
-            <span className="material-symbols-outlined text-[18px] text-emerald-600">table_chart</span>
-            <span>Ekspor CSV</span>
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-[#123F23]">
+              table_chart
+            </span>
+            <span>CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className="h-9 px-3 rounded-xl bg-[#123F23] text-white text-xs font-bold flex items-center gap-1 btn-press"
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
+              photo_camera
+            </span>
+            <span>Foto Lagi</span>
           </button>
         </div>
+      </div>
+
+      {/* 2-Column Compact Split on Desktop */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+        {/* Left Column: Photo + Result Header + Verification */}
+        <div className="lg:col-span-5 flex flex-col gap-3">
+          {/* Compact Photo + Summary Card */}
+          <section className="bg-white rounded-2xl border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] overflow-hidden">
+            <div className="relative w-full h-44 sm:h-48 bg-[#14261C]">
+              <img
+                alt={`Foto daun: ${diagnosis.diseaseName}`}
+                className="w-full h-full object-cover block"
+                src={diagnosis.image}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30 pointer-events-none"></div>
+
+              <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 z-10">
+                <span className="px-2.5 py-1 rounded-lg bg-black/75 text-white text-[11px] font-semibold">
+                  {diagnosis.block}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHeatmapVisible(!heatmapVisible)}
+                  className="h-8 px-2.5 rounded-lg bg-white text-[#14261C] text-[11px] font-bold flex items-center gap-1 btn-press"
+                >
+                  <span aria-hidden="true" className="material-symbols-outlined text-[15px]">
+                    {heatmapVisible ? 'visibility_off' : 'visibility'}
+                  </span>
+                  <span>{heatmapVisible ? 'Foto Polos' : 'Titik Bercak'}</span>
+                </button>
+              </div>
+
+              {heatmapVisible && (
+                <div className="absolute inset-0 pointer-events-none">
+                  <div
+                    className="absolute -translate-x-1/2 -translate-y-1/2 w-20 h-20 rounded-full border-2 border-[#FF8A80] bg-[#E53935]/20 flex items-center justify-center"
+                    style={{ top: diagnosis.heatmapCoords.top, left: diagnosis.heatmapCoords.left }}
+                  >
+                    <span className="px-1.5 py-0.5 rounded bg-white text-[#8A1F1D] text-[10px] font-bold">
+                      {diagnosis.heatmapCoords.label}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="absolute bottom-2.5 left-3 right-3 text-white text-xs font-medium z-10 truncate">
+                {diagnosis.crop} • {diagnosis.dateStr}
+              </div>
+            </div>
+
+            <div className="p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#FBF3DB] text-[#7A4F00] text-[11px] font-bold">
+                  Dugaan Awal Aplikasi
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#EDF5EE] text-[#123F23] text-[11px] font-bold tabular-nums">
+                  Kemiripan {diagnosis.confidence}%
+                </span>
+              </div>
+
+              <div>
+                <h1 className="text-lg sm:text-xl font-bold text-[#14261C] leading-tight">
+                  {diagnosis.diseaseName}
+                </h1>
+                <p className="text-xs text-[#4A5A4E] mt-0.5">
+                  {diagnosis.category} ({diagnosis.latinName})
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Compact Farmer Verification & PPL Actions */}
+          <section className="bg-white rounded-2xl p-3.5 border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs sm:text-sm font-bold text-[#14261C]">
+                Cocok dengan kondisi kebun?
+              </h2>
+              {feedback && (
+                <span className="text-[11px] font-bold text-[#123F23]">
+                  Tersimpan: {feedback === 'Sesuai' ? 'Cocok' : feedback === 'Ragu' ? 'Ragu' : 'Beda'}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => handleFarmerVote('Sesuai')}
+                aria-pressed={feedback === 'Sesuai'}
+                className={`h-11 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 btn-press ${
+                  feedback === 'Sesuai'
+                    ? 'bg-[#123F23] border-[#123F23] text-white'
+                    : 'bg-[#F6F5F0] border-[#DCE2DA] text-[#14261C]'
+                }`}
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[17px]">thumb_up</span>
+                <span>Cocok</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleFarmerVote('Ragu')}
+                aria-pressed={feedback === 'Ragu'}
+                className={`h-11 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 btn-press ${
+                  feedback === 'Ragu'
+                    ? 'bg-[#956400] border-[#956400] text-white'
+                    : 'bg-[#F6F5F0] border-[#DCE2DA] text-[#14261C]'
+                }`}
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[17px]">help</span>
+                <span>Ragu</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleFarmerVote('Beda')}
+                aria-pressed={feedback === 'Beda'}
+                className={`h-11 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 btn-press ${
+                  feedback === 'Beda'
+                    ? 'bg-[#8A1F1D] border-[#8A1F1D] text-white'
+                    : 'bg-[#F6F5F0] border-[#DCE2DA] text-[#14261C]'
+                }`}
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[17px]">close</span>
+                <span>Beda</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <a
+                href="tel:08123456789"
+                className="h-10 px-3 rounded-xl bg-[#123F23] text-white text-xs font-bold flex items-center justify-center gap-1.5 btn-press"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[17px]">call</span>
+                <span>Telepon PPL</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => setIsSaved(true)}
+                disabled={isSaved}
+                className={`h-10 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 btn-press ${
+                  isSaved
+                    ? 'bg-[#EDF5EE] border-[#C8DEC9] text-[#123F23]'
+                    : 'bg-[#F6F5F0] border-[#DCE2DA] text-[#14261C]'
+                }`}
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[17px]">
+                  {isSaved ? 'check_circle' : 'bookmark_add'}
+                </span>
+                <span>{isSaved ? 'Tersimpan' : 'Simpan'}</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {/* Right Column: Tabbed Steps vs Symptoms (Eliminates Long Vertical Scroll) */}
+        <section className="lg:col-span-7 bg-white rounded-2xl p-4 border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] flex flex-col gap-3">
+          {/* Segmented Tab Switcher */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F2F1EC] border border-[#E2E5DF]">
+            <button
+              type="button"
+              onClick={() => setActiveSection('langkah')}
+              className={`h-9 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 btn-press ${
+                activeSection === 'langkah'
+                  ? 'bg-[#123F23] text-white'
+                  : 'text-[#3E5244]'
+              }`}
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[17px]">healing</span>
+              <span>Saran Perawatan ({diagnosis.steps.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('gejala')}
+              className={`h-9 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 btn-press ${
+                activeSection === 'gejala'
+                  ? 'bg-[#123F23] text-white'
+                  : 'text-[#3E5244]'
+              }`}
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[17px]">search</span>
+              <span>Tanda di Daun ({diagnosis.symptoms.length})</span>
+            </button>
+          </div>
+
+          {activeSection === 'langkah' ? (
+            <div className="flex flex-col gap-2">
+              {diagnosis.steps.map((step) => (
+                <div
+                  key={step.letter}
+                  className="rounded-xl p-3 bg-[#EDF5EE]/70 border border-[#C8DEC9] flex items-start gap-2.5"
+                >
+                  <span className="w-6 h-6 rounded-full bg-[#123F23] text-white flex items-center justify-center flex-shrink-0 font-bold text-xs mt-0.5">
+                    {step.letter}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#14261C] leading-snug">{step.title}</p>
+                    <p className="text-xs text-[#2C3E32] leading-relaxed mt-0.5">
+                      {step.description}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {diagnosis.symptoms.map((symp) => (
+                <div
+                  key={symp.number}
+                  className="rounded-xl p-3 bg-[#F6F5F0] border border-[#E6EAE4] flex items-start gap-2.5"
+                >
+                  <span className="w-6 h-6 rounded-lg bg-[#123F23] text-white font-bold text-xs flex items-center justify-center flex-shrink-0 mt-0.5 tabular-nums">
+                    {symp.number}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#14261C] leading-snug">{symp.title}</p>
+                    <p className="text-xs text-[#3E5244] leading-relaxed mt-0.5">
+                      {symp.description}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="p-2.5 rounded-xl bg-[#FBF3DB] border border-[#E6D095] text-xs text-[#5C3B00] leading-snug">
+            <strong>Catatan:</strong> {diagnosis.limitations}
+          </div>
+        </section>
       </div>
     </div>
   );

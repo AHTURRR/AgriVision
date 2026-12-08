@@ -1,4 +1,3 @@
-import jsPDF from 'jspdf';
 import { DiagnosticRecord, SensorTelemetry, UserProfile } from '../types';
 
 export function exportToCSV(
@@ -76,12 +75,13 @@ export function exportToCSV(
   document.body.removeChild(link);
 }
 
-export function exportToPDF(
+export async function exportToPDF(
   records: DiagnosticRecord[],
   telemetries: SensorTelemetry[],
   user: UserProfile
 ) {
   try {
+    const { default: jsPDF } = await import('jspdf');
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',

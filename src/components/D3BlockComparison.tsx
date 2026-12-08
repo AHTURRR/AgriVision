@@ -20,9 +20,9 @@ export const D3BlockComparison: React.FC<Props> = ({ data }) => {
     if (!svgRef.current || !containerRef.current || data.length === 0) return;
 
     const container = containerRef.current;
-    const width = container.clientWidth || 400;
-    const height = 220;
-    const margin = { top: 20, right: 16, bottom: 30, left: 36 };
+    const width = container.clientWidth || 360;
+    const height = 180;
+    const margin = { top: 18, right: 12, bottom: 26, left: 34 };
     const innerWidth = width - margin.left - margin.right;
     const innerHeight = height - margin.top - margin.bottom;
 
@@ -71,15 +71,15 @@ export const D3BlockComparison: React.FC<Props> = ({ data }) => {
       .attr('transform', `translate(0,${innerHeight})`)
       .call(d3.axisBottom(x0))
       .selectAll('text')
-      .attr('font-size', '11px')
+      .attr('font-size', '12px')
       .attr('font-weight', '600')
-      .attr('fill', '#334155');
+      .attr('fill', '#14261C');
 
     g.append('g')
       .call(d3.axisLeft(y).ticks(4).tickFormat((d) => `${d}%`))
       .selectAll('text')
-      .attr('font-size', '10px')
-      .attr('fill', '#64748b');
+      .attr('font-size', '12px')
+      .attr('fill', '#4A5A4E');
 
     // Bars
     const blockGroups = g
@@ -105,7 +105,7 @@ export const D3BlockComparison: React.FC<Props> = ({ data }) => {
         .attr('x', (x1(key) || 0) + x1.bandwidth() / 2)
         .attr('y', (d) => y(d[key]) - 4)
         .attr('text-anchor', 'middle')
-        .attr('font-size', '9px')
+        .attr('font-size', '11px')
         .attr('font-weight', 'bold')
         .attr('fill', colors[key])
         .text((d) => `${d[key]}%`);
@@ -113,15 +113,15 @@ export const D3BlockComparison: React.FC<Props> = ({ data }) => {
   }, [data]);
 
   return (
-    <div ref={containerRef} className="w-full bg-white rounded-xl p-4 border border-slate-200 shadow-sm flex flex-col">
-      <div className="flex items-center justify-between mb-2">
-        <h4 className="text-xs font-bold text-slate-600 uppercase tracking-wider">Perbandingan Kondisi Antar Blok</h4>
-        <div className="flex items-center gap-3 text-[11px]">
-          <span className="flex items-center gap-1 text-emerald-700">
-            <span className="w-2.5 h-2.5 rounded bg-emerald-600"></span> Kesehatan
+    <div ref={containerRef} className="w-full bg-white rounded-xl p-3.5 border border-[#E6EAE4] flex flex-col justify-between">
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+        <h3 className="text-sm font-bold text-[#14261C]">Kesehatan Tiap Petak</h3>
+        <div className="flex items-center gap-2.5 text-xs font-semibold">
+          <span className="flex items-center gap-1 text-[#123F23]">
+            <span className="w-2.5 h-2.5 rounded bg-[#16a34a]"></span> Sehat
           </span>
-          <span className="flex items-center gap-1 text-rose-700">
-            <span className="w-2.5 h-2.5 rounded bg-rose-500"></span> Gejala Hama
+          <span className="flex items-center gap-1 text-[#8A1F1D]">
+            <span className="w-2.5 h-2.5 rounded bg-[#ef4444]"></span> Sakit
           </span>
         </div>
       </div>

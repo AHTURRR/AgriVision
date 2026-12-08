@@ -16,14 +16,30 @@ export const D3RealTimeChart: React.FC<Props> = ({ data, activeMetrics }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoveredPoint, setHoveredPoint] = useState<SensorTelemetry | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(600);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      if (el.clientWidth > 0) setContainerWidth(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateWidth);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
 
   useEffect(() => {
     if (!svgRef.current || !containerRef.current || data.length === 0) return;
 
-    const container = containerRef.current;
-    const width = container.clientWidth || 600;
-    const height = Math.max(260, Math.min(360, width * 0.45));
-    const margin = { top: 24, right: 28, bottom: 36, left: 44 };
+    const width = containerWidth || containerRef.current.clientWidth || 600;
+    const height = Math.max(195, Math.min(240, width * 0.34));
+    const margin = { top: 18, right: 20, bottom: 28, left: 40 };
     const innerWidth = width - margin.left - margin.right;
     const innerHeight = height - margin.top - margin.bottom;
 
@@ -75,7 +91,7 @@ export const D3RealTimeChart: React.FC<Props> = ({ data, activeMetrics }) => {
       .attr('font-size', '10px')
       .attr('font-weight', '600')
       .attr('fill', '#dc2626')
-      .text('Zona Kritis Infeksi Spora (>80%)');
+      .text('Batas Rawan Jamur (>80%)');
 
     // Axes
     const xAxis = d3
@@ -92,16 +108,16 @@ export const D3RealTimeChart: React.FC<Props> = ({ data, activeMetrics }) => {
       .attr('transform', `translate(0,${innerHeight})`)
       .call(xAxis)
       .selectAll('text')
-      .attr('font-size', '11px')
-      .attr('fill', '#64748b')
-      .attr('font-family', 'Plus Jakarta Sans');
+      .attr('font-size', '12px')
+      .attr('fill', '#4A5A4E')
+      .attr('font-family', 'Lexend, sans-serif');
 
     g.append('g')
       .call(yAxis)
       .selectAll('text')
-      .attr('font-size', '11px')
-      .attr('fill', '#64748b')
-      .attr('font-family', 'Plus Jakarta Sans');
+      .attr('font-size', '12px')
+      .attr('fill', '#4A5A4E')
+      .attr('font-family', 'Lexend, sans-serif');
 
     // Metric Line Generators
     const linesToDraw = [
@@ -207,20 +223,20 @@ export const D3RealTimeChart: React.FC<Props> = ({ data, activeMetrics }) => {
         focusLine.style('opacity', 0);
         setHoveredPoint(null);
       });
-  }, [data, activeMetrics]);
+  }, [data, activeMetrics, containerWidth]);
 
   return (
     <div className="w-full flex flex-col gap-2">
-      <div ref={containerRef} className="w-full relative overflow-hidden bg-white rounded-xl p-2 sm:p-4 border border-slate-200 shadow-sm">
+      <div ref={containerRef} className="w-full relative overflow-hidden bg-white rounded-xl p-2.5 sm:p-3 border border-[#E6EAE4]">
         <svg ref={svgRef} className="overflow-visible" />
 
         {hoveredPoint && (
-          <div className="absolute top-3 left-12 bg-slate-900/90 text-white backdrop-blur-md rounded-lg px-3 py-2 text-xs shadow-lg flex flex-wrap items-center gap-3 z-20 pointer-events-none">
-            <span className="font-bold text-emerald-400">⏱ {hoveredPoint.timestamp}</span>
-            <span>Kelembaban: <strong className="text-emerald-300">{hoveredPoint.leafMoisture}%</strong></span>
-            <span>Risiko Infeksi: <strong className="text-rose-300">{hoveredPoint.lesionRiskScore}%</strong></span>
-            <span>Suhu: <strong className="text-amber-300">{hoveredPoint.ambientTemp.toFixed(1)}°C</strong></span>
-            <span>Cahaya: <strong className="text-sky-300">{hoveredPoint.lightIndexLux} klux</strong></span>
+          <div className="absolute top-3 left-12 bg-[#14261C]/95 text-white rounded-xl px-3.5 py-2 text-xs shadow-md flex flex-wrap items-center gap-3 z-20 pointer-events-none tabular-nums">
+            <span className="font-bold text-[#A7F3B9]">Jam {hoveredPoint.timestamp}</span>
+            <span>Basah Daun: <strong>{hoveredPoint.leafMoisture}%</strong></span>
+            <span>Bahaya Jamur: <strong>{hoveredPoint.lesionRiskScore}%</strong></span>
+            <span>Suhu: <strong>{hoveredPoint.ambientTemp.toFixed(1)}°C</strong></span>
+            <span>Cahaya: <strong>{hoveredPoint.lightIndexLux}</strong></span>
           </div>
         )}
       </div>

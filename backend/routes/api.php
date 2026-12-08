@@ -22,12 +22,12 @@ Route::prefix('v1')->group(function () {
         });
     });
 
-    // Farm & Blocks
+    // Farm, Blocks & Diagnoses (Protected by Sanctum)
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/farm', [FarmController::class, 'index']);
         Route::put('/farm', [FarmController::class, 'update']);
         Route::apiResource('farm/blocks', FarmBlockController::class);
-        
+
         // Diagnoses
         Route::get('/diagnoses', [DiagnosisController::class, 'index']);
         Route::post('/diagnoses', [DiagnosisController::class, 'store']);

@@ -4,92 +4,122 @@ import { ActiveTab } from '../types';
 interface Props {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
+  inMobileFrame?: boolean;
 }
 
-export const BottomNav: React.FC<Props> = ({ activeTab, setActiveTab }) => {
+export const BottomNav: React.FC<Props> = ({
+  activeTab,
+  setActiveTab,
+  inMobileFrame = false,
+}) => {
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-40 pb-safe bg-[#f9f9ff]/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-2px_12px_rgba(0,0,0,0.05)] lg:hidden">
-      <div className="relative flex items-center justify-around h-16 max-w-lg mx-auto px-2">
-        {/* Beranda */}
+    <nav
+      aria-label="Navigasi Bawah"
+      className={`${
+        inMobileFrame
+          ? 'absolute bottom-0 inset-x-0 z-40'
+          : 'fixed bottom-0 inset-x-0 z-40 lg:hidden'
+      } pb-safe bg-white border-t border-[#DCE2DA] shadow-[0_-2px_10px_rgba(20,38,28,0.06)]`}
+    >
+      <div className="relative grid grid-cols-5 items-center h-[58px] max-w-lg mx-auto px-1">
+        {/* 1. Beranda */}
         <button
+          type="button"
           onClick={() => setActiveTab('beranda')}
-          className={`flex flex-col items-center justify-center w-16 h-full transition-colors ${
-            activeTab === 'beranda' ? 'text-[#003b1b] font-bold' : 'text-[#404941] hover:text-[#003b1b]'
+          aria-current={activeTab === 'beranda' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center h-12 rounded-xl btn-press ${
+            activeTab === 'beranda' ? 'text-[#123F23] font-bold' : 'text-[#4A5A4E]'
           }`}
         >
           <span
-            className={`material-symbols-outlined text-[24px] ${
+            aria-hidden="true"
+            className={`material-symbols-outlined text-[21px] ${
               activeTab === 'beranda' ? 'material-symbols-filled' : ''
             }`}
           >
             home
           </span>
-          <span className="text-[11px] mt-0.5 font-medium">Beranda</span>
+          <span className="text-[11px] leading-tight">Beranda</span>
         </button>
 
-        {/* Riwayat / Visualisasi Real-Time */}
+        {/* 2. Catatan (Riwayat) */}
         <button
-          onClick={() => setActiveTab('visualisasi')}
-          className={`flex flex-col items-center justify-center w-16 h-full transition-colors ${
-            activeTab === 'visualisasi' ? 'text-[#003b1b] font-bold' : 'text-[#404941] hover:text-[#003b1b]'
+          type="button"
+          onClick={() => setActiveTab('riwayat')}
+          aria-current={activeTab === 'riwayat' || activeTab === 'detail' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center h-12 rounded-xl btn-press ${
+            activeTab === 'riwayat' || activeTab === 'detail'
+              ? 'text-[#123F23] font-bold'
+              : 'text-[#4A5A4E]'
           }`}
         >
           <span
-            className={`material-symbols-outlined text-[24px] ${
+            aria-hidden="true"
+            className={`material-symbols-outlined text-[21px] ${
+              activeTab === 'riwayat' || activeTab === 'detail' ? 'material-symbols-filled' : ''
+            }`}
+          >
+            fact_check
+          </span>
+          <span className="text-[11px] leading-tight">Catatan</span>
+        </button>
+
+        {/* 3. Foto Daun (Tombol Utama di Tengah) */}
+        <div className="relative -top-2.5 flex flex-col items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            aria-current={activeTab === 'scan' ? 'page' : undefined}
+            aria-label="Foto Daun Sekarang"
+            className={`w-11 h-11 rounded-2xl bg-[#123F23] text-white flex items-center justify-center shadow-[0_3px_10px_rgba(18,63,35,0.28)] btn-press ${
+              activeTab === 'scan' ? 'ring-3 ring-[#B9E4C4]' : ''
+            }`}
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[23px]">
+              photo_camera
+            </span>
+          </button>
+          <span className="text-[11px] text-[#123F23] font-bold mt-0.5 leading-tight">Foto</span>
+        </div>
+
+        {/* 4. Kondisi Kebun (Visualisasi) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('visualisasi')}
+          aria-current={activeTab === 'visualisasi' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center h-12 rounded-xl btn-press ${
+            activeTab === 'visualisasi' ? 'text-[#123F23] font-bold' : 'text-[#4A5A4E]'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`material-symbols-outlined text-[21px] ${
               activeTab === 'visualisasi' ? 'material-symbols-filled' : ''
             }`}
           >
-            insights
+            monitoring
           </span>
-          <span className="text-[11px] mt-0.5 font-medium">D3 Grafik</span>
+          <span className="text-[11px] leading-tight">Kebun</span>
         </button>
 
-        {/* Center Floating Shutter: Pindai AI */}
-        <div className="relative -top-5 flex flex-col items-center justify-center">
-          <button
-            onClick={() => setActiveTab('scan')}
-            className={`w-14 h-14 rounded-full bg-[#14532d] text-white flex items-center justify-center shadow-[0_4px_16px_rgba(20,83,45,0.35)] active:scale-95 transition-transform ${
-              activeTab === 'scan' ? 'ring-4 ring-[#7cf994]' : ''
-            }`}
-            title="Mulai Pindai Tanaman"
-          >
-            <span className="material-symbols-outlined text-[28px]">photo_camera</span>
-          </button>
-          <span className="text-[11px] text-[#003b1b] font-bold mt-1">Pindai AI</span>
-        </div>
-
-        {/* Edukasi */}
+        {/* 5. Panduan (Edukasi) */}
         <button
+          type="button"
           onClick={() => setActiveTab('edukasi')}
-          className={`flex flex-col items-center justify-center w-16 h-full transition-colors ${
-            activeTab === 'edukasi' ? 'text-[#003b1b] font-bold' : 'text-[#404941] hover:text-[#003b1b]'
+          aria-current={activeTab === 'edukasi' ? 'page' : undefined}
+          className={`flex flex-col items-center justify-center h-12 rounded-xl btn-press ${
+            activeTab === 'edukasi' ? 'text-[#123F23] font-bold' : 'text-[#4A5A4E]'
           }`}
         >
           <span
-            className={`material-symbols-outlined text-[24px] ${
+            aria-hidden="true"
+            className={`material-symbols-outlined text-[21px] ${
               activeTab === 'edukasi' ? 'material-symbols-filled' : ''
             }`}
           >
             menu_book
           </span>
-          <span className="text-[11px] mt-0.5 font-medium">Edukasi</span>
-        </button>
-
-        {/* Akun */}
-        <button
-          onClick={() => setActiveTab('akun')}
-          className={`flex flex-col items-center justify-center w-16 h-full transition-colors ${
-            activeTab === 'akun' ? 'text-[#003b1b] font-bold' : 'text-[#404941] hover:text-[#003b1b]'
-          }`}
-        >
-          <span
-            className={`material-symbols-outlined text-[24px] ${
-              activeTab === 'akun' ? 'material-symbols-filled' : ''
-            }`}
-          >
-            person
-          </span>
-          <span className="text-[11px] mt-0.5 font-medium">Akun</span>
+          <span className="text-[11px] leading-tight">Panduan</span>
         </button>
       </div>
     </nav>

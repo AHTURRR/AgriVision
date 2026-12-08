@@ -1,435 +1,708 @@
 import React, { useRef, useState } from 'react';
 import { ASSETS } from '../data/mockData';
 import { ActiveTab, DiagnosticRecord } from '../types';
+import { submitDiagnosis, pollDiagnosisUntilDone } from '../utils/api';
 
 interface Props {
   setActiveTab: (tab: ActiveTab) => void;
   onNewScan: (newRecord: DiagnosticRecord) => void;
 }
 
+const USE_API = !!(import.meta.env.VITE_API_BASE_URL);
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+
 export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
   const [flashOn, setFlashOn] = useState(false);
   const [gridOn, setGridOn] = useState(true);
-  const [isGuidelineOpen, setIsGuidelineOpen] = useState(true);
   const [isSampleModalOpen, setIsSampleModalOpen] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisStatus, setAnalysisStatus] = useState<string>('');
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [customImage, setCustomImage] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
-  const handleCapture = () => {
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [cameraNotice, setCameraNotice] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = React.useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraActive(false);
+  }, []);
+
+  const startCamera = React.useCallback(
+    async (preferredFacing: 'environment' | 'user' = facingMode) => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setIsCameraActive(false);
+        setCameraNotice('Kamera langsung belum aktif. Gunakan tombol Kamera HP atau Pilih Foto.');
+        return;
+      }
+
+      stopCamera();
+      setCameraNotice(null);
+
+      try {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: preferredFacing },
+              width: { ideal: 1280 },
+              height: { ideal: 960 },
+            },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+        setCustomImage(null);
+        setSelectedFile(null);
+        setIsCameraActive(true);
+      } catch {
+        setIsCameraActive(false);
+        setCameraNotice('Izin kamera belum aktif. Tekan Pilih Foto atau Kamera HP.');
+      }
+    },
+    [facingMode, stopCamera]
+  );
+
+  React.useEffect(() => {
+    startCamera('environment');
+    return () => {
+      stopCamera();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleToggleFlash = async () => {
+    const nextFlash = !flashOn;
+    setFlashOn(nextFlash);
+
+    if (streamRef.current) {
+      const [videoTrack] = streamRef.current.getVideoTracks();
+      if (videoTrack && typeof videoTrack.applyConstraints === 'function') {
+        try {
+          await videoTrack.applyConstraints({
+            advanced: [{ torch: nextFlash } as any],
+          });
+        } catch {
+          // Unsupported hardware torch
+        }
+      }
+    }
+  };
+
+  const handleSwitchCamera = () => {
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(nextMode);
+    startCamera(nextMode);
+  };
+
+  const captureFrameFromVideo = async (): Promise<{ file: File; dataUrl: string } | null> => {
+    const video = videoRef.current;
+    if (!isCameraActive || !video || video.readyState < 2) return null;
+
+    const width = video.videoWidth || 1280;
+    const height = video.videoHeight || 960;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.drawImage(video, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+    );
+    if (!blob) return null;
+
+    const file = new File([blob], `agrivision-scan-${Date.now()}.jpg`, {
+      type: 'image/jpeg',
+    });
+
+    return { file, dataUrl };
+  };
+
+  const mapApiResultToRecord = (data: any, imageUrl: string): DiagnosticRecord => {
+    const confidence = Math.round((data.confidence_score || 0) * 100);
+    return {
+      id: `diag-${data.id || Date.now().toString().slice(-4)}`,
+      sessionTitle: data.disease_name || 'Hasil Pemeriksaan',
+      block: data.farm_block_id ? `Blok ${data.farm_block_id}` : 'Petak Kebun',
+      crop: data.crop_id ? `Tanaman #${data.crop_id}` : 'Tanaman Kebun',
+      dateStr:
+        'Hari Ini, ' +
+        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
+        ' WIB',
+      timeAgo: 'Baru Saja',
+      diseaseName: data.disease_name || 'Belum Dapat Dipastikan',
+      latinName: data.latin_name || '-',
+      category: data.category || '-',
+      confidence,
+      accuracyLabel: `Kemiripan ${confidence}%`,
+      isVerified: false,
+      image: imageUrl,
+      heatmapCoords: {
+        top: '38%',
+        left: '42%',
+        width: '96px',
+        height: '96px',
+        label: 'Titik Gejala',
+      },
+      symptoms: (data.symptoms || []).map((s: any) => ({
+        number: s.number,
+        title: s.title,
+        description: s.description,
+      })),
+      limitations:
+        data.limitations ||
+        'Hasil ini merupakan dugaan awal dari foto dan bukan pengganti pemeriksaan langsung di kebun.',
+      steps: (data.actions || []).map((a: any) => ({
+        letter: a.letter,
+        title: a.title,
+        description: a.description,
+      })),
+      treatmentNotes: data.treatment_notes || '-',
+      feedback: undefined,
+    };
+  };
+
+  const handleCapture = async () => {
     setIsAnalyzing(true);
+    setAnalysisError(null);
+    setAnalysisStatus('Menyiapkan foto...');
+
+    let fileToUpload = selectedFile;
+    let previewUrl = customImage;
+
+    if (isCameraActive && !fileToUpload) {
+      const captured = await captureFrameFromVideo();
+      if (captured) {
+        fileToUpload = captured.file;
+        previewUrl = captured.dataUrl;
+        setCustomImage(captured.dataUrl);
+        setSelectedFile(captured.file);
+        stopCamera();
+      }
+    }
+
+    if (USE_API && fileToUpload) {
+      try {
+        setAnalysisStatus('Mengirim foto...');
+        const token = localStorage.getItem('agrivision_auth_token') || undefined;
+        const uploadResult = await submitDiagnosis(fileToUpload, { token });
+
+        if (!uploadResult.success) {
+          throw new Error(uploadResult.message || 'Gagal mengirim foto');
+        }
+
+        const diagnosisId = uploadResult.data.id;
+        setAnalysisStatus('Memeriksa bercak daun...');
+
+        const result = await pollDiagnosisUntilDone(diagnosisId, {
+          token,
+          intervalMs: 2000,
+          maxAttempts: 60,
+        });
+
+        if (result.status === 'failed') {
+          setAnalysisError(result.limitations || 'Pemeriksaan belum berhasil. Coba foto ulang.');
+          setIsAnalyzing(false);
+          setAnalysisStatus('');
+          return;
+        }
+
+        const record = mapApiResultToRecord(result, previewUrl || ASSETS.chiliLeafInField);
+        onNewScan(record);
+        setIsAnalyzing(false);
+        setAnalysisStatus('');
+        setActiveTab('detail');
+        return;
+      } catch (err: any) {
+        console.error('API diagnosis error:', err);
+        setAnalysisError(err.message || 'Server tidak terhubung. Menampilkan contoh hasil.');
+      }
+    }
+
+    setAnalysisStatus('Memeriksa bercak daun...');
     setTimeout(() => {
       setIsAnalyzing(false);
-      // Trigger new diagnosis or route to detail screen
+      setAnalysisStatus('');
+      setAnalysisError(null);
       const record: DiagnosticRecord = {
         id: `diag-${Date.now().toString().slice(-4)}`,
-        sessionTitle: 'Blok B - Cabai Rawit Merah',
+        sessionTitle: 'Blok B, Cabai Rawit Merah',
         block: 'Blok B',
         crop: 'Cabai Rawit Merah (Capsicum frutescens)',
-        dateStr: 'Hari Ini, ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
+        dateStr:
+          'Hari Ini, ' +
+          new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
+          ' WIB',
         timeAgo: 'Baru Saja',
         diseaseName: 'Bercak Daun Cercospora',
         latinName: 'Cercospora capsici • Jamur Daun',
         category: 'Penyakit Jamur Lapangan',
         confidence: 87,
-        accuracyLabel: 'Akurasi AI 87%',
-        isVerified: true,
-        image: customImage || ASSETS.chiliLeafInField,
+        accuracyLabel: 'Kemiripan 87%',
+        isVerified: false,
+        image: previewUrl || ASSETS.chiliLeafInField,
         heatmapCoords: {
           top: '38%',
           left: '42%',
-          width: '112px',
-          height: '112px',
-          label: 'Bercak #01',
+          width: '96px',
+          height: '96px',
+          label: 'Titik Bercak',
         },
         symptoms: [
           {
             number: 1,
-            title: 'Pusat Bercak Memucat (Abu-abu)',
-            description: 'Jaringan tengah daun mulai kering dan membentuk mata katak berdiameter 3–5mm.',
+            title: 'Tengah Bercak Abu-abu Pucat',
+            description: 'Bagian tengah mengering selebar 3 sampai 5 milimeter.',
           },
           {
             number: 2,
-            title: 'Lingkaran Halo Kekuningan',
-            description: 'Ditemukan gradasi warna kuning terang mengelilingi tepian luka bercak luar.',
+            title: 'Pinggiran Bercak Menguning',
+            description: 'Ada lingkaran kuning di sekeliling bercak cokelat.',
           },
           {
             number: 3,
-            title: 'Urat Daun Sekitar Tetap Utuh',
-            description: 'Penyebaran belum menembus tulang daun utama, menandakan fase awal serangan.',
+            title: 'Tulang Daun Utama Masih Utuh',
+            description: 'Bercak belum merusak tulang daun utama (tahap awal).',
           },
         ],
         limitations:
-          'AI baru menganalisis satu sisi permukaan daun yang terfoto. Pemeriksaan belum mencakup batang bawah, kelembapan tanah, atau gejala layu akar.',
+          'Aplikasi baru melihat satu sisi daun. Batang, bawah daun, dan akar tetap perlu dicek langsung.',
         steps: [
           {
             letter: 'A',
-            title: 'Cek Tanaman Tetangga',
-            description: 'Periksa 3–5 tanaman di bedengan samping untuk memastikan apakah jamur sudah berpencar ditiup angin.',
+            title: 'Periksa Tanaman di Sebelahnya',
+            description: 'Cek 3 sampai 5 pohon di dekatnya apakah bercak sudah menular.',
           },
           {
             letter: 'B',
-            title: 'Petik & Bersihkan Daun Bergejala',
-            description: 'Buang daun terinfeksi ke wadah tertutup, jangan dibiarkan jatuh menumpuk di atas mulsa.',
+            title: 'Petik dan Buang Daun Sakit',
+            description: 'Masukkan daun bercak ke kantong tertutup, jangan jatuh di bedengan.',
           },
           {
             letter: 'C',
-            title: 'Tunda Semprot Kimia Terburu-buru',
-            description: 'Gunakan fungisida nabati atau hubungi petugas lapangan sebelum membeli obat kimia berdosis tinggi.',
+            title: 'Tunda Semprot Obat Kimia Keras',
+            description: 'Gunakan perawatan hayati dulu atau tanyakan ke petugas PPL.',
           },
         ],
-        treatmentNotes: 'Pemangkasan daun bawah & aplikasi fungisida hayati Trichoderma sp.',
+        treatmentNotes: 'Pangkas daun bawah yang sakit dan gunakan Trichoderma sp.',
       };
 
       onNewScan(record);
       setActiveTab('detail');
-    }, 1200);
+    }, 1000);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setCustomImage(event.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+
+    const lowerName = file.name.toLowerCase();
+    const hasValidExtension = ALLOWED_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+    const hasValidMime = ALLOWED_MIME_TYPES.includes(file.type);
+
+    if (!hasValidMime || !hasValidExtension) {
+      setAnalysisError('File bukan foto. Pilih foto daun berformat JPG atau PNG.');
+      e.target.value = '';
+      return;
     }
+
+    if (file.size === 0) {
+      setAnalysisError('File foto kosong. Pilih foto lain.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setAnalysisError('Ukuran foto lebih dari 5 MB. Pilih foto lain yang lebih ringan.');
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setAnalysisError('Foto gagal dibaca. Coba pilih foto lain.');
+      e.target.value = '';
+    };
+    reader.onload = (event) => {
+      const dataUrl = event.target?.result as string;
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+        setAnalysisError('File tersebut bukan foto daun yang valid.');
+        e.target.value = '';
+        return;
+      }
+
+      const testImg = new Image();
+      testImg.onload = () => {
+        if (testImg.naturalWidth <= 0 || testImg.naturalHeight <= 0) {
+          setAnalysisError('File foto rusak dan tidak bisa dibuka.');
+          e.target.value = '';
+          return;
+        }
+        stopCamera();
+        setAnalysisError(null);
+        setSelectedFile(file);
+        setCustomImage(dataUrl);
+      };
+      testImg.onerror = () => {
+        setAnalysisError('File foto rusak. Pilih foto daun lain yang jelas.');
+        e.target.value = '';
+      };
+      testImg.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
   };
 
   return (
-    <div className="flex flex-col w-full max-w-xl mx-auto pb-8">
-      {/* Hidden file input for gallery upload */}
+    <div className="w-full max-w-4xl mx-auto pb-4">
       <input
         type="file"
         ref={fileInputRef}
         onChange={handleFileUpload}
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={nativeCameraInputRef}
+        onChange={handleFileUpload}
+        accept="image/jpeg,image/png,image/webp"
+        capture="environment"
         className="hidden"
       />
 
-      {/* Viewfinder Canvas Area */}
-      <div className="relative w-full aspect-[4/5] sm:max-h-[500px] bg-slate-900 rounded-3xl overflow-hidden flex flex-col justify-between shadow-xl border border-slate-700/50">
-        {/* Camera Feed Image */}
-        <img
-          alt="Tampilan Bidikan Daun Tanaman"
-          className="absolute inset-0 w-full h-full object-cover z-0 filter saturate-105"
-          src={customImage || ASSETS.chiliLeafInField}
-        />
-
-        {/* Ambient Gradient Scrim */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/80 pointer-events-none z-10"></div>
-
-        {/* Flash Simulation Overlay */}
-        {flashOn && (
-          <div className="absolute inset-0 bg-white/20 pointer-events-none z-15 animate-pulse"></div>
-        )}
-
-        {/* Grid overlay */}
-        {gridOn && (
-          <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 pointer-events-none z-10 opacity-30">
-            <div className="border-r border-b border-white"></div>
-            <div className="border-r border-b border-white"></div>
-            <div className="border-b border-white"></div>
-            <div className="border-r border-b border-white"></div>
-            <div className="border-r border-b border-white"></div>
-            <div className="border-b border-white"></div>
-            <div className="border-r border-white"></div>
-            <div className="border-r border-white"></div>
-            <div></div>
-          </div>
-        )}
-
-        {/* Live Reticle Grid & Framing Box */}
-        <div className="absolute inset-0 flex items-center justify-center p-8 pointer-events-none z-10">
-          <div className="relative w-full max-w-[280px] aspect-square rounded-2xl">
-            {/* Target Corners */}
-            <div className="absolute top-0 left-0 w-8 h-8 rounded-tl-xl border-t-[3.5px] border-l-[3.5px] border-[#7ffc97]"></div>
-            <div className="absolute top-0 right-0 w-8 h-8 rounded-tr-xl border-t-[3.5px] border-r-[3.5px] border-[#7ffc97]"></div>
-            <div className="absolute bottom-0 left-0 w-8 h-8 rounded-bl-xl border-b-[3.5px] border-l-[3.5px] border-[#7ffc97]"></div>
-            <div className="absolute bottom-0 right-0 w-8 h-8 rounded-br-xl border-b-[3.5px] border-r-[3.5px] border-[#7ffc97]"></div>
-
-            {/* Central Laser Target Dot */}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <span className="w-3 h-3 rounded-full bg-[#7ffc97] shadow-[0_0_12px_rgba(127,252,151,0.9)] animate-ping"></span>
-            </div>
-
-            {/* Scanning Line Animation */}
-            <div className="absolute inset-x-2 top-2 h-0.5 bg-gradient-to-r from-transparent via-[#7ffc97] to-transparent opacity-85 animate-[bounce_3s_ease-in-out_infinite]"></div>
-          </div>
-        </div>
-
-        {/* Viewfinder Controls (Top Layer) */}
-        <div className="relative z-20 flex items-center justify-between p-4 pt-3">
-          {/* Flash Toggle Button */}
-          <button
-            onClick={() => setFlashOn(!flashOn)}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/80 backdrop-blur-md text-white shadow-md active:scale-95 transition-all"
-          >
-            <span
-              className={`material-symbols-outlined text-[20px] ${
-                flashOn ? 'text-amber-400' : 'text-[#7ffc97]'
+      {/* Responsive Split on Desktop, Zero-Scroll Stack on Mobile */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+        {/* Left: Compact Camera Viewfinder */}
+        <div className="lg:col-span-7 flex flex-col gap-2">
+          <div className="relative w-full h-[270px] sm:h-[340px] bg-[#14261C] rounded-2xl overflow-hidden flex flex-col justify-between shadow-[0_3px_12px_rgba(20,38,28,0.12)] border border-[#2C3E32]">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              className={`absolute inset-0 w-full h-full object-cover z-0 ${
+                isCameraActive && !customImage ? 'block' : 'hidden'
               }`}
-            >
-              {flashOn ? 'flash_on' : 'flash_off'}
-            </span>
-            <span className="text-xs font-semibold tracking-wide">
-              Flash: {flashOn ? 'Nyala' : 'Mati'}
-            </span>
-          </button>
+            />
 
-          {/* Grid Toggle */}
-          <button
-            onClick={() => setGridOn(!gridOn)}
-            className={`w-10 h-10 rounded-full bg-slate-900/80 backdrop-blur-md text-white flex items-center justify-center shadow-md active:scale-95 transition-all ${
-              gridOn ? 'text-[#7ffc97]' : 'text-slate-400'
-            }`}
-            title="Nyalakan/Matikan Kisi Grid"
-          >
-            <span className="material-symbols-outlined text-[20px]">grid_4x4</span>
-          </button>
-        </div>
+            {(!isCameraActive || customImage) && (
+              <img
+                alt="Pratinjau foto daun"
+                className="absolute inset-0 w-full h-full object-cover z-0"
+                src={customImage || ASSETS.chiliLeafInField}
+              />
+            )}
 
-        {/* Instruction Floating Badge */}
-        <div className="relative z-20 mx-4 mb-2 flex justify-center">
-          <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/90 backdrop-blur-md shadow-lg border border-white/10">
-            <span className="material-symbols-outlined text-[#7ffc97] text-[18px] flex-shrink-0">
-              center_focus_strong
-            </span>
-            <p className="text-xs text-white font-medium text-center">
-              Posisikan <span className="text-[#7ffc97] font-bold">1 helai daun utama</span> di dalam kotak bidik
-            </p>
+            <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/65 pointer-events-none z-10"></div>
+
+            {flashOn && (
+              <div className="absolute inset-0 bg-white/15 pointer-events-none z-15"></div>
+            )}
+
+            {gridOn && (
+              <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 pointer-events-none z-10 opacity-30">
+                <div className="border-r border-b border-white"></div>
+                <div className="border-r border-b border-white"></div>
+                <div className="border-b border-white"></div>
+                <div className="border-r border-b border-white"></div>
+                <div className="border-r border-b border-white"></div>
+                <div className="border-b border-white"></div>
+                <div className="border-r border-white"></div>
+                <div className="border-r border-white"></div>
+                <div></div>
+              </div>
+            )}
+
+            {/* Target Box */}
+            <div className="absolute inset-0 flex items-center justify-center p-6 pointer-events-none z-10">
+              <div className="relative w-44 h-44 sm:w-52 sm:h-52 rounded-2xl">
+                <div className="absolute top-0 left-0 w-7 h-7 rounded-tl-xl border-t-3 border-l-3 border-[#A7F3B9]"></div>
+                <div className="absolute top-0 right-0 w-7 h-7 rounded-tr-xl border-t-3 border-r-3 border-[#A7F3B9]"></div>
+                <div className="absolute bottom-0 left-0 w-7 h-7 rounded-bl-xl border-b-3 border-l-3 border-[#A7F3B9]"></div>
+                <div className="absolute bottom-0 right-0 w-7 h-7 rounded-br-xl border-b-3 border-r-3 border-[#A7F3B9]"></div>
+              </div>
+            </div>
+
+            {/* Top Viewfinder Bar */}
+            <div className="relative z-20 flex items-center justify-between p-2.5 gap-2">
+              <button
+                type="button"
+                onClick={handleToggleFlash}
+                className="h-9 flex items-center gap-1.5 px-3 rounded-xl bg-black/75 text-white text-xs font-semibold btn-press"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`material-symbols-outlined text-[18px] ${
+                    flashOn ? 'text-amber-300' : 'text-white'
+                  }`}
+                >
+                  {flashOn ? 'flash_on' : 'flash_off'}
+                </span>
+                <span>Lampu: {flashOn ? 'Nyala' : 'Mati'}</span>
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                {customImage ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomImage(null);
+                      setSelectedFile(null);
+                      startCamera(facingMode);
+                    }}
+                    className="h-9 flex items-center gap-1 px-3 rounded-xl bg-black/75 text-[#A7F3B9] text-xs font-semibold btn-press"
+                  >
+                    <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
+                      replay
+                    </span>
+                    <span>Foto Ulang</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isCameraActive ? handleSwitchCamera() : nativeCameraInputRef.current?.click()
+                    }
+                    className="h-9 flex items-center gap-1 px-3 rounded-xl bg-black/75 text-white text-xs font-semibold btn-press"
+                  >
+                    <span aria-hidden="true" className="material-symbols-outlined text-[16px] text-[#A7F3B9]">
+                      {isCameraActive ? 'cameraswitch' : 'photo_camera'}
+                    </span>
+                    <span>{isCameraActive ? 'Putar' : 'Kamera HP'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setGridOn(!gridOn)}
+                  aria-label={gridOn ? 'Matikan garis bantu' : 'Nyalakan garis bantu'}
+                  className={`h-9 w-9 rounded-xl bg-black/75 flex items-center justify-center btn-press ${
+                    gridOn ? 'text-[#A7F3B9]' : 'text-white/70'
+                  }`}
+                >
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+                    grid_4x4
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom Viewfinder Prompt */}
+            <div className="relative z-20 p-2.5">
+              <p className="px-3 py-1.5 rounded-xl bg-black/80 text-white text-xs font-medium text-center">
+                {customImage
+                  ? 'Foto siap diperiksa. Tekan tombol hijau.'
+                  : 'Paskan 1 helai daun sakit (jarak sejengkal tangan).'}
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Pre-Check Quality Metrics Overlay (Bottom of Camera View) */}
-        <div className="relative z-20 px-4 pb-3">
-          <div className="flex items-center justify-between gap-1.5 p-2 rounded-xl bg-black/65 backdrop-blur-md border border-white/10">
-            {/* Cahaya Status */}
-            <div className="flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg bg-white/10">
-              <span className="material-symbols-outlined text-[#7ffc97] text-[16px]">wb_sunny</span>
-              <div className="flex flex-col leading-none">
-                <span className="text-[10px] text-slate-300">Cahaya</span>
-                <span className="text-[11px] text-[#7ffc97] font-bold">Optimal</span>
-              </div>
-            </div>
-
-            {/* Jarak Status */}
-            <div className="flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg bg-white/10">
-              <span className="material-symbols-outlined text-[#7ffc97] text-[16px]">straighten</span>
-              <div className="flex flex-col leading-none">
-                <span className="text-[10px] text-slate-300">Jarak</span>
-                <span className="text-[11px] text-[#7ffc97] font-bold">15–20 cm</span>
-              </div>
-            </div>
-
-            {/* Fokus Status */}
-            <div className="flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg bg-white/10">
-              <span className="material-symbols-outlined text-[#7ffc97] text-[16px]">check_circle</span>
-              <div className="flex flex-col leading-none">
-                <span className="text-[10px] text-slate-300">Fokus</span>
-                <span className="text-[11px] text-[#7ffc97] font-bold">Tajam</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Interactive Action & Camera Control Deck */}
-      <div className="w-full px-2 mt-4 flex flex-col gap-4">
-        {/* Camera Triggers Deck */}
-        <div className="flex items-center justify-between px-4 pt-1">
-          {/* Gallery Input Trigger */}
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="flex flex-col items-center justify-center gap-1 w-14 h-14 rounded-2xl bg-white border border-slate-200 text-[#003b1b] active:scale-95 transition-all shadow-xs hover:bg-slate-50"
-            title="Unggah Foto dari Galeri"
-          >
-            <span className="material-symbols-outlined text-[24px]">photo_library</span>
-            <span className="text-[11px] font-semibold">Galeri</span>
-          </button>
-
-          {/* Primary Tactical Shutter Trigger */}
-          <button
-            onClick={handleCapture}
-            disabled={isAnalyzing}
-            className="group relative flex flex-col items-center justify-center w-20 h-20 rounded-full bg-[#14532d] text-white shadow-xl shadow-[#14532d]/30 active:scale-95 transition-all disabled:opacity-50"
-            id="shutter-btn"
-          >
-            {/* Outer Glowing Accent Ring */}
-            <div className="absolute -inset-1.5 rounded-full bg-[#7ffc97]/40 opacity-70 group-hover:scale-105 transition-transform animate-pulse"></div>
-            <div className="relative w-16 h-16 rounded-full bg-[#003b1b] flex flex-col items-center justify-center ring-2 ring-[#7ffc97]/60">
-              {isAnalyzing ? (
-                <span className="material-symbols-outlined text-[28px] text-[#7ffc97] animate-spin">
-                  sync
-                </span>
-              ) : (
-                <span className="material-symbols-outlined text-[28px] text-[#7ffc97]">
-                  photo_camera
-                </span>
-              )}
-            </div>
-          </button>
-
-          {/* Lens Switcher / Help Prompt */}
-          <button
-            onClick={() => setIsSampleModalOpen(true)}
-            className="flex flex-col items-center justify-center gap-1 w-14 h-14 rounded-2xl bg-white border border-slate-200 text-[#003b1b] active:scale-95 transition-all shadow-xs hover:bg-slate-50"
-            title="Lihat Contoh Foto Bagus vs Salah"
-          >
-            <span className="material-symbols-outlined text-[24px]">help_outline</span>
-            <span className="text-[11px] font-semibold">Panduan</span>
-          </button>
-        </div>
-
-        {/* Quick Help & Shutter Instruction Pill */}
-        <div className="flex items-center justify-center">
-          <span className="text-xs text-[#404941] font-medium tracking-wide">
-            {isAnalyzing
-              ? 'Menganalisis lesi daun dengan AgriVision AI...'
-              : 'Tekan tombol kamera hijau untuk diagnosa instan'}
-          </span>
-        </div>
-
-        {/* Foldable Accordion: SOP Pengambilan Foto Lapangan */}
-        <div className="w-full bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 mt-1">
-          <button
-            onClick={() => setIsGuidelineOpen(!isGuidelineOpen)}
-            className="w-full flex items-center justify-between text-left"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-[#7cf994]/40 text-[#007230] flex items-center justify-center">
-                <span className="material-symbols-outlined text-[18px]">verified</span>
-              </div>
-              <div>
-                <h3 className="text-sm sm:text-base text-[#003b1b] font-bold">Pedoman Foto Akurat</h3>
-                <p className="text-xs text-[#404941]">3 langkah diagnosa terpercaya</p>
-              </div>
-            </div>
-            <span
-              className={`material-symbols-outlined text-[#003b1b] text-[24px] transition-transform duration-200 ${
-                isGuidelineOpen ? 'rotate-180' : ''
-              }`}
+        {/* Right: Actions & Compact Tips */}
+        <div className="lg:col-span-5 flex flex-col gap-2.5">
+          {analysisError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 p-3 rounded-xl bg-[#FDEBEC] border border-[#F3C2C5] text-[#8A1F1D] text-xs font-medium"
             >
-              expand_more
-            </span>
-          </button>
-
-          {/* Expandable Checklist Content */}
-          {isGuidelineOpen && (
-            <div className="mt-3 flex flex-col gap-2 pt-2 border-t border-slate-100">
-              {/* Point 1 */}
-              <div className="flex items-start gap-3 p-2.5 rounded-xl bg-[#f1f3ff]">
-                <div className="w-6 h-6 rounded-full bg-[#003b1b] text-white text-xs flex items-center justify-center flex-shrink-0 mt-0.5 font-bold">
-                  1
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-xs sm:text-sm text-[#141b2b] font-semibold">Tahan Goyangan Daun</span>
-                  <span className="text-xs text-[#404941]">
-                    Tahan perlahan tangkai daun bila angin kencang agar sensor AI dapat membaca tekstur urat daun.
-                  </span>
-                </div>
-              </div>
-
-              {/* Point 2 */}
-              <div className="flex items-start gap-3 p-2.5 rounded-xl bg-[#f1f3ff]">
-                <div className="w-6 h-6 rounded-full bg-[#003b1b] text-white text-xs flex items-center justify-center flex-shrink-0 mt-0.5 font-bold">
-                  2
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-xs sm:text-sm text-[#141b2b] font-semibold">Fokuskan Pada Area Bercak</span>
-                  <span className="text-xs text-[#404941]">
-                    Pastikan gejala kekuningan, bintik nekrosis, atau luka hama berada tepat di titik tengah bidikan.
-                  </span>
-                </div>
-              </div>
-
-              {/* Point 3 */}
-              <div className="flex items-start gap-3 p-2.5 rounded-xl bg-[#f1f3ff]">
-                <div className="w-6 h-6 rounded-full bg-[#003b1b] text-white text-xs flex items-center justify-center flex-shrink-0 mt-0.5 font-bold">
-                  3
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-xs sm:text-sm text-[#141b2b] font-semibold">Hindari Bayangan Tangan</span>
-                  <span className="text-xs text-[#404941]">
-                    Posisikan tubuh membelakangi atau menyamping dari matahari agar daun tersinari merata tanpa siluet.
-                  </span>
-                </div>
-              </div>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px] flex-shrink-0">
+                error
+              </span>
+              <span className="flex-1">{analysisError}</span>
+              <button
+                type="button"
+                onClick={() => setAnalysisError(null)}
+                aria-label="Tutup pesan"
+                className="w-7 h-7 flex items-center justify-center rounded-lg"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
+                  close
+                </span>
+              </button>
             </div>
           )}
-        </div>
 
-        {/* Diagnostic Field Note Banner */}
-        <div className="w-full flex items-center gap-3 p-3.5 rounded-xl bg-[#e1e8fd] text-[#141b2b] border border-indigo-100">
-          <span className="material-symbols-outlined text-[#003b1b] text-[22px] flex-shrink-0">
-            psychology
-          </span>
-          <p className="text-xs text-[#404941] leading-snug">
-            Model <span className="font-semibold text-[#003b1b]">AgriVision v4.2</span> dikalibrasi khusus untuk tanaman cabai, padi, jagung, dan bawang merah lokal.
-          </p>
-        </div>
-      </div>
-
-      {/* Interactive Good / Bad Photo Reference Modal */}
-      {isSampleModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center sm:items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg bg-white rounded-3xl p-5 flex flex-col gap-4 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#003b1b] text-[24px]">photo_camera_front</span>
-                <h3 className="text-base sm:text-lg text-[#003b1b] font-bold">Contoh Foto Yang Baik</h3>
-              </div>
-              <button
-                onClick={() => setIsSampleModalOpen(false)}
-                className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 hover:bg-slate-200 transition-colors"
+          <div className="bg-white rounded-2xl p-3.5 border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={handleCapture}
+              disabled={isAnalyzing}
+              id="shutter-btn"
+              className="w-full h-12 px-4 rounded-xl bg-[#123F23] text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 [@media(hover:hover)]:hover:bg-[#0D2E19] disabled:opacity-60 btn-press shadow-[0_2px_6px_rgba(18,63,35,0.22)]"
+            >
+              <span
+                aria-hidden="true"
+                className={`material-symbols-outlined text-[22px] ${isAnalyzing ? 'animate-spin' : ''}`}
               >
-                <span className="material-symbols-outlined text-[20px]">close</span>
+                {isAnalyzing ? 'progress_activity' : 'photo_camera'}
+              </span>
+              <span>
+                {isAnalyzing
+                  ? analysisStatus || 'Memeriksa daun...'
+                  : customImage
+                    ? 'Periksa Foto Ini'
+                    : 'Jepret & Periksa Daun'}
+              </span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isAnalyzing}
+                className="h-10 px-3 rounded-xl bg-[#F6F5F0] border border-[#DCE2DA] text-[#14261C] text-xs font-bold flex items-center justify-center gap-1.5 [@media(hover:hover)]:hover:bg-[#ECEAE2] btn-press"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-[#123F23]">
+                  photo_library
+                </span>
+                <span>Pilih Foto HP</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSampleModalOpen(true)}
+                className="h-10 px-3 rounded-xl bg-[#F6F5F0] border border-[#DCE2DA] text-[#14261C] text-xs font-bold flex items-center justify-center gap-1.5 [@media(hover:hover)]:hover:bg-[#ECEAE2] btn-press"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-[#123F23]">
+                  help
+                </span>
+                <span>Contoh Foto</span>
               </button>
             </div>
 
-            {/* Comparison Visual Pair */}
-            <div className="grid grid-cols-2 gap-3">
-              {/* Benar */}
-              <div className="flex flex-col gap-1.5 p-2 rounded-2xl bg-emerald-50 border border-emerald-200">
-                <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-slate-100">
+            {cameraNotice && !customImage && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FBF3DB] border border-[#E6D095] text-[#5C3B00] text-xs">
+                <span className="line-clamp-2">{cameraNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => nativeCameraInputRef.current?.click()}
+                  className="h-8 px-2.5 rounded-lg bg-[#123F23] text-white text-[11px] font-bold flex-shrink-0 btn-press"
+                >
+                  Kamera HP
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Compact Tips: Collapsible on Mobile, Open-Friendly */}
+          <details className="bg-white rounded-2xl border border-[#DCE2DA] overflow-hidden group" open>
+            <summary className="h-10 px-3.5 cursor-pointer list-none flex items-center justify-between text-xs font-bold text-[#14261C]">
+              <span>3 Tips Agar Foto Daun Jelas</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-[#4A5A4E] group-open:rotate-180">
+                expand_more
+              </span>
+            </summary>
+            <ul className="px-3.5 pb-3 pt-1 border-t border-[#E6EAE4] flex flex-col gap-1.5 text-xs text-[#2C3E32]">
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-[#EDF5EE] text-[#123F23] font-bold text-[11px] flex items-center justify-center flex-shrink-0">1</span>
+                <span>Pegang tangkai daun agar tidak goyang.</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-[#EDF5EE] text-[#123F23] font-bold text-[11px] flex items-center justify-center flex-shrink-0">2</span>
+                <span>Fokuskan ke bagian bercak atau kuning.</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-[#EDF5EE] text-[#123F23] font-bold text-[11px] flex items-center justify-center flex-shrink-0">3</span>
+                <span>Hindari tertutup bayangan tangan.</span>
+              </li>
+            </ul>
+          </details>
+        </div>
+      </div>
+
+      {/* Good vs Bad Photo Example Modal */}
+      {isSampleModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="contoh-foto-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overscroll-contain"
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl p-4 flex flex-col gap-3 shadow-xl border border-[#DCE2DA]">
+            <div className="flex items-center justify-between pb-2 border-b border-[#E6EAE4]">
+              <h3 id="contoh-foto-title" className="text-base font-bold text-[#14261C]">
+                Contoh Cara Memotret Daun
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsSampleModalOpen(false)}
+                aria-label="Tutup contoh foto"
+                className="w-8 h-8 rounded-lg bg-[#F6F5F0] flex items-center justify-center text-[#3E5244] btn-press"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-[#EDF5EE] border border-[#C8DEC9]">
+                <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-[#ECEAE2]">
                   <img
                     className="w-full h-full object-cover"
-                    alt="Foto daun sehat benar"
+                    alt="Contoh foto daun benar"
                     src={ASSETS.goodPhoto}
                   />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#006e2d] text-white text-[11px] font-bold flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">check</span> Benar
+                  <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-[#123F23] text-white text-[11px] font-bold">
+                    Benar
                   </span>
                 </div>
-                <span className="text-xs text-[#006e2d] font-semibold text-center mt-1">
-                  Tunggal, Fokus & Terang
+                <span className="text-xs text-[#123F23] font-bold text-center">
+                  1 Daun Jelas & Terang
                 </span>
               </div>
 
-              {/* Salah */}
-              <div className="flex flex-col gap-1.5 p-2 rounded-2xl bg-rose-50 border border-rose-200">
-                <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-slate-100">
+              <div className="flex flex-col gap-1.5 p-2 rounded-xl bg-[#FDEBEC] border border-[#F3C2C5]">
+                <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-[#ECEAE2]">
                   <img
-                    className="w-full h-full object-cover opacity-80"
-                    alt="Foto daun buram salah"
+                    className="w-full h-full object-cover opacity-85"
+                    alt="Contoh foto daun salah"
                     src={ASSETS.badPhoto}
                   />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#ba1a1a] text-white text-[11px] font-bold flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">close</span> Salah
+                  <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-[#8A1F1D] text-white text-[11px] font-bold">
+                    Salah
                   </span>
                 </div>
-                <span className="text-xs text-[#ba1a1a] font-semibold text-center mt-1">
-                  Buram & Berbayang
+                <span className="text-xs text-[#8A1F1D] font-bold text-center">
+                  Buram & Gelap
                 </span>
               </div>
             </div>
 
             <button
+              type="button"
               onClick={() => setIsSampleModalOpen(false)}
-              className="w-full h-12 rounded-xl bg-[#003b1b] text-white text-sm font-bold flex items-center justify-center hover:bg-[#002b14] active:scale-98 transition-all"
+              className="w-full h-10 rounded-xl bg-[#123F23] text-white text-xs sm:text-sm font-bold flex items-center justify-center btn-press"
             >
               Mengerti, Siap Memotret
             </button>
