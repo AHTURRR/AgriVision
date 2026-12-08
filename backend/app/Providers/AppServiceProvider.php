@@ -6,6 +6,8 @@ use Illuminate\Support\ServiceProvider;
 use App\Services\AI\AiDiagnosisServiceInterface;
 use App\Services\AI\MockAiDiagnosisService;
 use App\Services\AI\GeminiAiDiagnosisService;
+use App\Services\AI\NineRouterAiDiagnosisService;
+use App\Services\AI\MultiProviderAiDiagnosisService;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -15,10 +17,32 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(AiDiagnosisServiceInterface::class, function ($app) {
-            $driver = config('ai.driver', 'mock');
+            $driver = config('ai.driver', 'multiprovider');
 
             if ($driver === 'gemini') {
                 return new GeminiAiDiagnosisService();
+            }
+
+            if ($driver === 'ninerouter' || $driver === 'openrouter') {
+                return new NineRouterAiDiagnosisService();
+            }
+
+            if ($driver === 'multiprovider') {
+                // Auto-failover sequence: Gemini -> 9Router -> Mock
+                $drivers = [];
+                
+                if (config('ai.gemini.api_key')) {
+                    $drivers[] = new GeminiAiDiagnosisService();
+                }
+
+                if (config('ai.ninerouter.api_key')) {
+                    $drivers[] = new NineRouterAiDiagnosisService();
+                }
+
+                // Fallback mock guarantee so application NEVER crashes
+                $drivers[] = new MockAiDiagnosisService();
+
+                return new MultiProviderAiDiagnosisService($drivers, 'fallback');
             }
 
             return new MockAiDiagnosisService();

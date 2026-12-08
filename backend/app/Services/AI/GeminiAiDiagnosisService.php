@@ -323,12 +323,23 @@ PROMPT;
             return $this->failedResult('Respons AI kosong.');
         }
 
+        // Clean markdown codeblocks if present
+        $cleanedText = preg_replace('/^```(?:json)?\s*/i', '', trim($textContent));
+        $cleanedText = preg_replace('/\s*```$/i', '', $cleanedText);
+
         // Parse JSON
-        $json = json_decode($textContent, true);
+        $json = json_decode($cleanedText, true);
         if (json_last_error() !== JSON_ERROR_NONE) {
+            // Attempt to clean invalid control characters (e.g. unescaped newlines in string literals)
+            $sanitizedText = preg_replace('/[\x00-\x1F]/', '', $cleanedText);
+            $json = json_decode($sanitizedText, true);
+        }
+
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($json)) {
             Log::error('GeminiDiagnosis: Invalid JSON in response', [
                 'json_error' => json_last_error_msg(),
                 'raw_length' => strlen($textContent),
+                'raw_snippet' => substr($textContent, 0, 300),
             ]);
             return $this->failedResult('Gagal membaca respons dari AI.');
         }

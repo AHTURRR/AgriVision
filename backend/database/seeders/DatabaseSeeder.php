@@ -24,6 +24,12 @@ class DatabaseSeeder extends Seeder
     {
         Model::unguard();
 
+        if (class_exists(EducationModuleSeeder::class)) {
+            $this->call([
+                EducationModuleSeeder::class,
+            ]);
+        }
+
         $user = User::firstOrCreate(
             ['email' => 'turmudia946@gmail.com'],
             [
@@ -84,23 +90,6 @@ class DatabaseSeeder extends Seeder
                 'icon' => 'psychology',
                 'tag' => 'Dasar AI',
                 'tag_icon' => 'verified',
-                'status' => 'published',
-                'published_at' => now(),
-            ],
-            [
-                'title' => 'Pengendalian Awal Bercak Daun Cercospora',
-                'summary' => 'Langkah sanitasi daun terinfeksi dan pencegahan penyebaran spora jamur saat kelembapan tinggi.',
-                'content' => json_encode([
-                    'Petik daun yang memiliki bercak mata katak abu-abu dan masukkan ke wadah tertutup agar spora tidak menyebar tertiup angin.',
-                    'Kurangi penyiraman dari atas tajuk pada sore hari dan prioritaskan agen hayati sebelum fungisida kimia.',
-                ]),
-                'reading_time' => '4 menit',
-                'category' => 'Fitopatologi',
-                'badge' => 'Populer',
-                'badge_color' => 'amber',
-                'icon' => 'eco',
-                'tag' => 'Penyakit Jamur',
-                'tag_icon' => 'spa',
                 'status' => 'published',
                 'published_at' => now(),
             ],
