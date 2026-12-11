@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ActiveTab, DiagnosticRecord, SensorTelemetry, UserProfile } from '../types';
+import { diagnosisStatusLabel, isDiagnosisUncertain } from '../utils/diagnosis';
 import { exportToCSV, exportToPDF } from '../utils/exportReport';
 
 interface Props {
@@ -85,6 +86,13 @@ export const HistoryScreen: React.FC<Props> = ({
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FDEBEC] text-[#8A1F1D] text-[11px] font-bold">
           Beda
+        </span>
+      );
+    }
+    if (isDiagnosisUncertain(record.status)) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FBF3DB] text-[#7A4F00] text-[11px] font-bold">
+          {diagnosisStatusLabel(record.status)}
         </span>
       );
     }
@@ -249,7 +257,7 @@ export const HistoryScreen: React.FC<Props> = ({
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {renderStatusBadge(record)}
                     <span className="text-[11px] font-semibold text-[#4A5A4E] tabular-nums">
-                      {record.confidence}%
+                      {record.accuracyLabel}
                     </span>
                     <span className="text-[11px] text-[#4A5A4E] truncate">• {record.block}</span>
                   </div>

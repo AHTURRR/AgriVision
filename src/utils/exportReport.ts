@@ -12,7 +12,8 @@ export function exportToCSV(
     'Komoditas Tanaman',
     'Penyakit Terdeteksi',
     'Nama Latin / Patogen',
-    'Akurasi AI (%)',
+    'Skor Model (%)',
+    'Label Skor',
     'Status Verifikasi',
     'Umpan Balik Petani',
     'Catatan Tindakan',
@@ -27,6 +28,7 @@ export function exportToCSV(
     `"${r.diseaseName}"`,
     `"${r.latinName}"`,
     r.confidence,
+    `"${r.accuracyLabel}"`,
     `"${r.isVerified ? 'Telah Diverifikasi' : 'Perlu Verifikasi'}"`,
     `"${r.feedback || 'Belum Dinilai'}"`,
     `"${r.treatmentNotes.replace(/"/g, '""')}"`,
@@ -37,14 +39,13 @@ export function exportToCSV(
   const sensorHeaders = [
     '',
     '',
-    'LOG SENSOR LAPANGAN REAL-TIME',
+    'TELEMETRI SENSOR DARI BACKEND',
     'Waktu',
     'Blok',
-    'Kelembaban Daun (%)',
-    'Suhu (°C)',
-    'Indeks Cahaya (klux)',
-    'Kelembaban Udara (%)',
-    'Skor Risiko Infeksi (%)',
+    'Jenis Sensor',
+    'Nilai',
+    'Satuan',
+    'Sumber',
     '',
   ];
 
@@ -54,11 +55,10 @@ export function exportToCSV(
     '',
     `"${t.timestamp}"`,
     `"${t.activeBlock}"`,
-    t.leafMoisture,
-    t.ambientTemp.toFixed(1),
-    t.lightIndexLux,
-    t.airHumidity,
-    t.lesionRiskScore,
+    `"${t.sensorType || 'Legacy'}"`,
+    t.value ?? '',
+    `"${t.unit || ''}"`,
+    `"${t.source || 'legacy'}"`,
     '',
   ]);
 
@@ -107,7 +107,7 @@ export async function exportToPDF(
     doc.setTextColor(20, 27, 43);
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
-    doc.text('1. Identitas Lahan & Profil Pengguna (OAuth2 Verified)', 14, 42);
+    doc.text('1. Identitas Lahan & Profil Pengguna', 14, 42);
 
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
@@ -146,7 +146,7 @@ export async function exportToPDF(
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.setTextColor(22, 163, 74);
-      doc.text(`Keyakinan AI: ${rec.confidence}% [${rec.isVerified ? 'Telah Diverifikasi Lapangan' : 'Perlu Kroscek'}]`, 120, y + 7);
+      doc.text(`${rec.accuracyLabel} [${rec.isVerified ? 'Telah Diverifikasi Lapangan' : 'Perlu Kroscek'}]`, 120, y + 7);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
@@ -167,7 +167,7 @@ export async function exportToPDF(
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(20, 27, 43);
-    doc.text('3. Rangkuman Sensor Lingkungan Real-Time (D3.js Data Stream)', 14, y + 6);
+    doc.text('3. Pembacaan Telemetri Sensor', 14, y + 6);
 
     y += 11;
     doc.setFillColor(20, 83, 45);
@@ -177,24 +177,24 @@ export async function exportToPDF(
     doc.setFont('helvetica', 'bold');
     doc.text('Waktu', 18, y + 5);
     doc.text('Blok', 48, y + 5);
-    doc.text('Kelembaban Daun', 75, y + 5);
-    doc.text('Suhu Udara', 115, y + 5);
-    doc.text('Indeks Cahaya', 145, y + 5);
-    doc.text('Indeks Risiko', 175, y + 5);
+    doc.text('Jenis Sensor', 75, y + 5);
+    doc.text('Nilai', 125, y + 5);
+    doc.text('Unit', 150, y + 5);
+    doc.text('Sumber', 175, y + 5);
 
     y += 7;
     doc.setTextColor(30, 41, 59);
     doc.setFont('helvetica', 'normal');
 
-    telemetries.slice(-6).forEach((t, i) => {
+    telemetries.slice(0, 6).forEach((t, i) => {
       doc.setFillColor(i % 2 === 0 ? 248 : 255, i % 2 === 0 ? 250 : 255, 252);
       doc.rect(14, y, 182, 6, 'F');
       doc.text(t.timestamp, 18, y + 4.5);
       doc.text(t.activeBlock, 48, y + 4.5);
-      doc.text(`${t.leafMoisture}%`, 75, y + 4.5);
-      doc.text(`${t.ambientTemp.toFixed(1)}°C`, 115, y + 4.5);
-      doc.text(`${t.lightIndexLux} klux`, 145, y + 4.5);
-      doc.text(`${t.lesionRiskScore}%`, 175, y + 4.5);
+      doc.text((t.sensorType || 'Legacy').slice(0, 18), 75, y + 4.5);
+      doc.text(String(t.value ?? '—'), 125, y + 4.5);
+      doc.text((t.unit || '—').slice(0, 12), 150, y + 4.5);
+      doc.text(t.source || 'legacy', 175, y + 4.5);
       y += 6;
     });
 
@@ -212,7 +212,7 @@ export async function exportToPDF(
 
     doc.setFont('helvetica', 'bold');
     doc.text(user.name, 24, y + 5);
-    doc.text('Ir. Bambang Santoso, M.Agr (NIP: 19780415)', 130, y + 5);
+    doc.text('Petugas Pemeriksa', 130, y + 5);
 
     // Footer notice
     doc.setFontSize(7.5);

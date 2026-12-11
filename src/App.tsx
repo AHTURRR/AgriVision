@@ -8,11 +8,8 @@ import { HistoryScreen } from "./components/HistoryScreen";
 import { HomeScreen } from "./components/HomeScreen";
 import { Navbar } from "./components/Navbar";
 import { ScanScreen } from "./components/ScanScreen";
-import {
-  INITIAL_TELEMETRIES,
-  INITIAL_USER,
-  MOCK_DIAGNOSTICS,
-} from "./data/mockData";
+import { getCurrentUser, getDiagnoses, getTelemetries, getDevices, getFarms, getDashboardSummary, importTelemetries, deleteDiagnosis as deleteDiagnosisApi } from "./utils/api";
+import { mapApiDiagnosisToRecord } from "./utils/diagnosis";
 import {
   ActiveTab,
   DiagnosticRecord,
@@ -20,8 +17,23 @@ import {
   UserProfile,
 } from "./types";
 
-const DIAGNOSTICS_STORAGE_KEY = "agrivision_diagnostics_v1";
 const ACTIVE_TAB_STORAGE_KEY = "agrivision_active_tab_v1";
+
+function mapTelemetryRows(rows: any[]): SensorTelemetry[] {
+  return rows.flatMap((row) => {
+    const measuredAt = new Date(row.timestamp);
+    const common = { timestamp: measuredAt.toLocaleTimeString('id-ID'), timeVal: measuredAt.getTime(), activeBlock: row.block?.name || '-', source: row.source || 'legacy' };
+    if (row.sensor_type && row.value !== null && row.value !== undefined) {
+      return [{ ...common, sensorType: row.sensor_type, value: Number(row.value), unit: row.unit || undefined }];
+    }
+    const legacy = [
+      ['leaf_moisture', row.leaf_moisture, '%'], ['ambient_temp', row.ambient_temp, '°C'],
+      ['light_index_lux', row.light_index_lux, 'lux'], ['air_humidity', row.air_humidity, '%'],
+      ['lesion_risk_score', row.lesion_risk_score, '%'],
+    ] as const;
+    return legacy.filter(([, value]) => value !== null && value !== undefined).map(([sensorType, value, unit]) => ({ ...common, sensorType, value: Number(value), unit }));
+  });
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
@@ -48,25 +60,16 @@ export default function App() {
     }
     return "beranda";
   });
-  const [user, setUser] = useState<UserProfile>(INITIAL_USER);
-  const [diagnostics, setDiagnostics] = useState<DiagnosticRecord[]>(() => {
-    try {
-      const raw = localStorage.getItem(DIAGNOSTICS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fallback to default mock diagnostics
-    }
-    return MOCK_DIAGNOSTICS;
+  const [user, setUser] = useState<UserProfile>({
+    id: '', name: 'Pengguna', email: '', avatarUrl: '', role: 'Petani Lapangan',
+    location: '', farmName: '', isAuthenticated: false,
   });
-  const [telemetries, setTelemetries] =
-    useState<SensorTelemetry[]>(INITIAL_TELEMETRIES);
-  const [isStreaming, setIsStreaming] = useState<boolean>(true);
-  const [streamSpeed, setStreamSpeed] = useState<number>(2000);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticRecord[]>([]);
+  const [telemetries, setTelemetries] = useState<SensorTelemetry[]>([]);
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
+  const [devices, setDevices] = useState<any[]>([]);
+  const [farmBlocks, setFarmBlocks] = useState<{ id: number; name: string }[]>([]);
+  const [dashboardSummary, setDashboardSummary] = useState<any>(null);
   const [isMobileFrame, setIsMobileFrame] = useState<boolean>(false);
   const [selectedDiagnosisId, setSelectedDiagnosisId] = useState<string | null>(
     null,
@@ -81,89 +84,38 @@ export default function App() {
     }
   }, [activeTab]);
 
-  // Persist diagnostics (including verification status) in localStorage
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        DIAGNOSTICS_STORAGE_KEY,
-        JSON.stringify(diagnostics),
-      );
-    } catch {
-      // Ignore quota or storage errors
-    }
-  }, [diagnostics]);
-
-  // Real-time sensor telemetry stream simulator
-  useEffect(() => {
-    if (!isStreaming) return;
-
-    const interval = setInterval(() => {
-      setTelemetries((prev) => {
-        const last = prev[prev.length - 1];
-        const now = new Date();
-        const timeStr = now.toLocaleTimeString("id-ID", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        });
-
-        // Dynamic fluctuations around real environmental patterns
-        const dMoisture = (Math.random() - 0.48) * 3.5;
-        const newMoisture = Math.min(
-          96,
-          Math.max(55, Math.round((last?.leafMoisture || 75) + dMoisture)),
-        );
-
-        const dTemp = (Math.random() - 0.5) * 0.4;
-        const newTemp = +Math.min(
-          34,
-          Math.max(24, (last?.ambientTemp || 28.5) + dTemp),
-        ).toFixed(1);
-
-        const dLight = (Math.random() - 0.5) * 4;
-        const newLight = Math.min(
-          105,
-          Math.max(45, Math.round((last?.lightIndexLux || 80) + dLight)),
-        );
-
-        const dHumidity = (Math.random() - 0.5) * 2;
-        const newHumidity = Math.min(
-          95,
-          Math.max(50, Math.round((last?.airHumidity || 75) + dHumidity)),
-        );
-
-        // Risk is higher if leaf moisture and air humidity are high
-        const moistureFactor = (newMoisture - 50) * 0.8;
-        const riskCalc = Math.min(
-          95,
-          Math.max(30, Math.round(moistureFactor + Math.random() * 10)),
-        );
-
-        const blocks = ["Blok B", "Blok A", "Blok C"];
-        const randomBlock = blocks[Math.floor(Math.random() * blocks.length)];
-
-        const newPoint: SensorTelemetry = {
-          timestamp: timeStr,
-          timeVal: Date.now(),
-          leafMoisture: newMoisture,
-          ambientTemp: newTemp,
-          lightIndexLux: newLight,
-          airHumidity: newHumidity,
-          lesionRiskScore: riskCalc,
-          activeBlock: randomBlock,
-        };
-
-        // Keep rolling buffer of 24 points for clean chart rendering
-        const updated = [...prev, newPoint];
-        if (updated.length > 24) {
-          return updated.slice(updated.length - 24);
-        }
-        return updated;
+    const token = localStorage.getItem('agrivision_auth_token');
+    if (!token) return;
+    let cancelled = false;
+    getCurrentUser({ token }).then(async (userResult) => {
+      if (cancelled) return;
+      const apiUser = userResult.data;
+      setUser({
+        id: String(apiUser.id), name: apiUser.name, email: apiUser.email, avatarUrl: '',
+        role: apiUser.role === 'agronomist' ? 'Agronomis' : apiUser.role === 'field_officer' ? 'Petugas PPL' : 'Petani Lapangan',
+        location: apiUser.location || '', farmName: apiUser.farm_name || '',
+        isAuthenticated: true, oauthProvider: 'Sanctum Bearer', accessToken: token,
       });
-    }, streamSpeed);
-
-    return () => clearInterval(interval);
-  }, [isStreaming, streamSpeed]);
+      const [diagnosesResult, telemetryResult, devicesResult, farmsResult, dashboardResult] = await Promise.allSettled([getDiagnoses({ token }), getTelemetries(undefined, { token }), getDevices({ token }), getFarms({ token }), getDashboardSummary({ token })]);
+      if (cancelled) return;
+      const rows = diagnosesResult.status === 'fulfilled' ? diagnosesResult.value.data?.data || [] : [];
+      setDiagnostics(rows.map((item: any) => mapApiDiagnosisToRecord(item)));
+      if (telemetryResult.status === 'fulfilled') {
+        const readings = telemetryResult.value.data?.data || [];
+        setTelemetries(mapTelemetryRows(readings));
+        setTelemetryError(null);
+      } else {
+        setTelemetryError('Data telemetri backend tidak dapat dimuat.');
+      }
+      if (devicesResult.status === 'fulfilled') setDevices(devicesResult.value.data || []);
+      if (farmsResult.status === 'fulfilled') setFarmBlocks((farmsResult.value.data || []).flatMap((farm: any) => farm.blocks || []).map((block: any) => ({ id: block.id, name: block.name })));
+      if (dashboardResult.status === 'fulfilled') setDashboardSummary(dashboardResult.value.data);
+    }).catch(() => {
+      if (!cancelled) localStorage.removeItem('agrivision_auth_token');
+    });
+    return () => { cancelled = true; };
+  }, [user.isAuthenticated, user.id]);
 
   const handleNewScan = (record: DiagnosticRecord) => {
     setDiagnostics((prev) => [record, ...prev]);
@@ -174,7 +126,15 @@ export default function App() {
     setSelectedDiagnosisId(record.id);
   };
 
-  const handleDeleteDiagnosis = (diagnosisId: string) => {
+  const handleDeleteDiagnosis = async (diagnosisId: string) => {
+    const token = localStorage.getItem('agrivision_auth_token');
+    if (!token) return;
+    try {
+      await deleteDiagnosisApi(diagnosisId, { token });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Diagnosis gagal dihapus dari backend.');
+      return;
+    }
     setDiagnostics((prev) => {
       const next = prev.filter((item) => item.id !== diagnosisId);
       return next.length > 0 ? next : prev;
@@ -201,11 +161,19 @@ export default function App() {
     );
   };
 
-  const handleUploadData = (newPoints: SensorTelemetry[]) => {
-    setTelemetries((prev) => [...prev, ...newPoints].slice(-30));
+  const handleUploadData = async (newPoints: SensorTelemetry[], blockId: number) => {
+    const token = localStorage.getItem('agrivision_auth_token');
+    if (!token) throw new Error('Masuk ke akun untuk menyimpan data impor.');
+    await importTelemetries(blockId, newPoints.map((point) => ({
+      sensor_type: point.sensorType || 'unknown', value: Number(point.value), unit: point.unit || '',
+      measured_at: new Date(point.timeVal).toISOString(),
+    })), { token });
+    const result = await getTelemetries(undefined, { token });
+    const rows = result.data?.data || [];
+    setTelemetries(mapTelemetryRows(rows));
   };
 
-  const latestDiagnosis = diagnostics[0] || MOCK_DIAGNOSTICS[0];
+  const latestDiagnosis = diagnostics[0] || null;
   const activeDiagnosis =
     (selectedDiagnosisId &&
       diagnostics.find((d) => d.id === selectedDiagnosisId)) ||
@@ -220,7 +188,6 @@ export default function App() {
         user={user}
         isMobileFrame={isMobileFrame}
         setIsMobileFrame={setIsMobileFrame}
-        isStreaming={isStreaming}
       />
 
       {/* Main Content Area */}
@@ -240,6 +207,7 @@ export default function App() {
                   <HomeScreen
                     setActiveTab={setActiveTab}
                     latestDiagnosis={latestDiagnosis}
+                    summary={dashboardSummary}
                     user={user}
                   />
                 )}
@@ -259,7 +227,7 @@ export default function App() {
                     onDeleteDiagnosis={handleDeleteDiagnosis}
                   />
                 )}
-                {activeTab === "detail" && (
+                {activeTab === "detail" && (activeDiagnosis ? (
                   <DetailScreen
                     diagnosis={activeDiagnosis}
                     setActiveTab={setActiveTab}
@@ -267,17 +235,16 @@ export default function App() {
                     user={user}
                     onVerify={handleVerifyDiagnosis}
                   />
-                )}
+                ) : <p className="p-6 text-sm">Belum ada diagnosis yang dipilih.</p>)}
                 {activeTab === "visualisasi" && (
                   <DataVisualizationScreen
                     telemetries={telemetries}
                     diagnostics={diagnostics}
                     user={user}
-                    isStreaming={isStreaming}
-                    setIsStreaming={setIsStreaming}
-                    streamSpeed={streamSpeed}
-                    setStreamSpeed={setStreamSpeed}
                     onUploadData={handleUploadData}
+                    apiError={telemetryError}
+                    devices={devices}
+                    farmBlocks={farmBlocks}
                   />
                 )}
                 {activeTab === "edukasi" && <EducationScreen />}
@@ -301,6 +268,7 @@ export default function App() {
               <HomeScreen
                 setActiveTab={setActiveTab}
                 latestDiagnosis={latestDiagnosis}
+                summary={dashboardSummary}
                 user={user}
               />
             )}
@@ -320,7 +288,7 @@ export default function App() {
                 onDeleteDiagnosis={handleDeleteDiagnosis}
               />
             )}
-            {activeTab === "detail" && (
+            {activeTab === "detail" && (activeDiagnosis ? (
               <DetailScreen
                 diagnosis={activeDiagnosis}
                 setActiveTab={setActiveTab}
@@ -328,17 +296,16 @@ export default function App() {
                 user={user}
                 onVerify={handleVerifyDiagnosis}
               />
-            )}
+            ) : <p className="p-6 text-sm">Belum ada diagnosis yang dipilih.</p>)}
             {activeTab === "visualisasi" && (
               <DataVisualizationScreen
                 telemetries={telemetries}
                 diagnostics={diagnostics}
                 user={user}
-                isStreaming={isStreaming}
-                setIsStreaming={setIsStreaming}
-                streamSpeed={streamSpeed}
-                setStreamSpeed={setStreamSpeed}
                 onUploadData={handleUploadData}
+                apiError={telemetryError}
+                devices={devices}
+                farmBlocks={farmBlocks}
               />
             )}
             {activeTab === "edukasi" && <EducationScreen />}

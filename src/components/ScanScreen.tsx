@@ -2,13 +2,14 @@ import React, { useRef, useState } from 'react';
 import { ASSETS } from '../data/mockData';
 import { ActiveTab, DiagnosticRecord } from '../types';
 import { submitDiagnosis, pollDiagnosisUntilDone } from '../utils/api';
+import { mapApiDiagnosisToRecord, normalizeDiagnosisStatus } from '../utils/diagnosis';
 
 interface Props {
   setActiveTab: (tab: ActiveTab) => void;
   onNewScan: (newRecord: DiagnosticRecord) => void;
 }
 
-const USE_API = !!(import.meta.env.VITE_API_BASE_URL);
+const USE_API = true;
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
@@ -148,55 +149,19 @@ export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
     return { file, dataUrl };
   };
 
-  const mapApiResultToRecord = (data: any, imageUrl: string): DiagnosticRecord => {
-    const confidence = Math.round((data.confidence_score || 0) * 100);
-    return {
-      id: `diag-${data.id || Date.now().toString().slice(-4)}`,
-      sessionTitle: data.disease_name || 'Hasil Pemeriksaan',
-      block: data.farm_block_id ? `Blok ${data.farm_block_id}` : 'Petak Kebun',
-      crop: data.crop_id ? `Tanaman #${data.crop_id}` : 'Tanaman Kebun',
-      dateStr:
-        'Hari Ini, ' +
-        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
-        ' WIB',
-      timeAgo: 'Baru Saja',
-      diseaseName: data.disease_name || 'Belum Dapat Dipastikan',
-      latinName: data.latin_name || '-',
-      category: data.category || '-',
-      confidence,
-      accuracyLabel: `Kemiripan ${confidence}%`,
-      isVerified: false,
-      image: imageUrl,
-      heatmapCoords: {
-        top: '38%',
-        left: '42%',
-        width: '96px',
-        height: '96px',
-        label: 'Titik Gejala',
-      },
-      symptoms: (data.symptoms || []).map((s: any) => ({
-        number: s.number,
-        title: s.title,
-        description: s.description,
-      })),
-      limitations:
-        data.limitations ||
-        'Hasil ini merupakan dugaan awal dari foto dan bukan pengganti pemeriksaan langsung di kebun.',
-      steps: (data.actions || []).map((a: any) => ({
-        letter: a.letter,
-        title: a.title,
-        description: a.description,
-      })),
-      treatmentNotes: data.treatment_notes || '-',
-      feedback: undefined,
-    };
-  };
+  const mapApiResultToRecord = (data: any, imageUrl: string): DiagnosticRecord =>
+    mapApiDiagnosisToRecord(data, imageUrl);
 
   const handleCapture = async () => {
+    const token = localStorage.getItem('agrivision_auth_token');
+    if (!USE_API || !token) {
+      setAnalysisError('Masuk ke akun dan pastikan API backend tersedia sebelum mengirim diagnosis.');
+      return;
+    }
+
     setIsAnalyzing(true);
     setAnalysisError(null);
     setAnalysisStatus('Menyiapkan foto...');
-
     let fileToUpload = selectedFile;
     let previewUrl = customImage;
 
@@ -211,115 +176,29 @@ export const ScanScreen: React.FC<Props> = ({ setActiveTab, onNewScan }) => {
       }
     }
 
-    if (USE_API && fileToUpload) {
-      try {
-        setAnalysisStatus('Mengirim foto...');
-        const token = localStorage.getItem('agrivision_auth_token') || undefined;
-        const uploadResult = await submitDiagnosis(fileToUpload, { token });
-
-        if (!uploadResult.success) {
-          throw new Error(uploadResult.message || 'Gagal mengirim foto');
-        }
-
-        const diagnosisId = uploadResult.data.id;
-        setAnalysisStatus('Memeriksa bercak daun...');
-
-        const result = await pollDiagnosisUntilDone(diagnosisId, {
-          token,
-          intervalMs: 2000,
-          maxAttempts: 60,
-        });
-
-        if (result.status === 'failed') {
-          setAnalysisError(result.limitations || 'Pemeriksaan belum berhasil. Coba foto ulang.');
-          setIsAnalyzing(false);
-          setAnalysisStatus('');
-          return;
-        }
-
-        const record = mapApiResultToRecord(result, previewUrl || ASSETS.chiliLeafInField);
-        onNewScan(record);
-        setIsAnalyzing(false);
-        setAnalysisStatus('');
-        setActiveTab('detail');
-        return;
-      } catch (err: any) {
-        console.error('API diagnosis error:', err);
-        setAnalysisError(err.message || 'Server tidak terhubung. Menampilkan contoh hasil.');
-      }
+    if (!fileToUpload) {
+      setAnalysisError('Pilih atau ambil foto daun terlebih dahulu.');
+      setIsAnalyzing(false);
+      return;
     }
 
-    setAnalysisStatus('Memeriksa bercak daun...');
-    setTimeout(() => {
+    try {
+      setAnalysisStatus('Mengirim foto ke backend...');
+      const uploaded = await submitDiagnosis(fileToUpload, { token });
+      setAnalysisStatus('Model sedang memproses foto...');
+      const result = await pollDiagnosisUntilDone(uploaded.data.id, { token, intervalMs: 2000, maxAttempts: 60 });
+      const status = normalizeDiagnosisStatus(result?.status);
+      if (!['completed', 'low_confidence', 'healthy', 'diseased', 'not_a_leaf', 'uncertain', 'unknown', 'failed', 'unavailable'].includes(status)) {
+        throw new Error('Backend mengembalikan status diagnosis yang tidak dikenali.');
+      }
+      onNewScan(mapApiResultToRecord(result, previewUrl || ''));
+      setActiveTab('detail');
+    } catch (err: any) {
+      setAnalysisError(err.message || 'Backend belum dapat memproses diagnosis.');
+    } finally {
       setIsAnalyzing(false);
       setAnalysisStatus('');
-      setAnalysisError(null);
-      const record: DiagnosticRecord = {
-        id: `diag-${Date.now().toString().slice(-4)}`,
-        sessionTitle: 'Blok B, Cabai Rawit Merah',
-        block: 'Blok B',
-        crop: 'Cabai Rawit Merah (Capsicum frutescens)',
-        dateStr:
-          'Hari Ini, ' +
-          new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
-          ' WIB',
-        timeAgo: 'Baru Saja',
-        diseaseName: 'Bercak Daun Cercospora',
-        latinName: 'Cercospora capsici • Jamur Daun',
-        category: 'Penyakit Jamur Lapangan',
-        confidence: 87,
-        accuracyLabel: 'Kemiripan 87%',
-        isVerified: false,
-        image: previewUrl || ASSETS.chiliLeafInField,
-        heatmapCoords: {
-          top: '38%',
-          left: '42%',
-          width: '96px',
-          height: '96px',
-          label: 'Titik Bercak',
-        },
-        symptoms: [
-          {
-            number: 1,
-            title: 'Tengah Bercak Abu-abu Pucat',
-            description: 'Bagian tengah mengering selebar 3 sampai 5 milimeter.',
-          },
-          {
-            number: 2,
-            title: 'Pinggiran Bercak Menguning',
-            description: 'Ada lingkaran kuning di sekeliling bercak cokelat.',
-          },
-          {
-            number: 3,
-            title: 'Tulang Daun Utama Masih Utuh',
-            description: 'Bercak belum merusak tulang daun utama (tahap awal).',
-          },
-        ],
-        limitations:
-          'Aplikasi baru melihat satu sisi daun. Batang, bawah daun, dan akar tetap perlu dicek langsung.',
-        steps: [
-          {
-            letter: 'A',
-            title: 'Periksa Tanaman di Sebelahnya',
-            description: 'Cek 3 sampai 5 pohon di dekatnya apakah bercak sudah menular.',
-          },
-          {
-            letter: 'B',
-            title: 'Petik dan Buang Daun Sakit',
-            description: 'Masukkan daun bercak ke kantong tertutup, jangan jatuh di bedengan.',
-          },
-          {
-            letter: 'C',
-            title: 'Tunda Semprot Obat Kimia Keras',
-            description: 'Gunakan perawatan hayati dulu atau tanyakan ke petugas PPL.',
-          },
-        ],
-        treatmentNotes: 'Pangkas daun bawah yang sakit dan gunakan Trichoderma sp.',
-      };
-
-      onNewScan(record);
-      setActiveTab('detail');
-    }, 1000);
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {

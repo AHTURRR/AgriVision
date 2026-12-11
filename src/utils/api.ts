@@ -1,6 +1,6 @@
 /**
  * API client for communicating with the Laravel backend.
- * All diagnosis calls go through Laravel — never directly to Gemini.
+ * All diagnosis calls go through Laravel and its self-hosted model adapter.
  */
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
@@ -85,6 +85,11 @@ export async function getDiagnosisDetail(
   });
 }
 
+export async function deleteDiagnosis(diagnosisId: number | string, options: ApiOptions = {}) {
+  const numericId = String(diagnosisId).replace(/^diag-/, '');
+  return apiRequest<{ success: boolean }>(`/diagnoses/${numericId}`, { method: 'DELETE', token: options.token });
+}
+
 /**
  * Poll diagnosis until completed or failed.
  * Returns the full diagnosis detail when done.
@@ -95,12 +100,15 @@ export async function pollDiagnosisUntilDone(
 ): Promise<any> {
   const intervalMs = options.intervalMs || 2000;
   const maxAttempts = options.maxAttempts || 60; // 2 minutes max
+  const terminalStatuses = new Set([
+    'completed', 'failed', 'unavailable', 'uncertain', 'low_confidence', 'unknown', 'healthy', 'diseased', 'not_a_leaf',
+  ]);
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const statusResult = await getDiagnosisStatus(diagnosisId, options);
-    const status = statusResult.data.status;
+    const status = String(statusResult.data.status || '').toLowerCase();
 
-    if (['completed', 'failed', 'low_confidence', 'unknown'].includes(status)) {
+    if (terminalStatuses.has(status)) {
       const detail = await getDiagnosisDetail(diagnosisId, options);
       return detail.data;
     }
@@ -108,7 +116,7 @@ export async function pollDiagnosisUntilDone(
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 
-  throw new Error('Diagnosis timed out. Silakan coba lagi.');
+  throw new Error('Diagnosis terlalu lama diproses. Coba cek kembali beberapa saat lagi.');
 }
 
 /**
@@ -185,9 +193,25 @@ export async function getDiagnoses(options: ApiOptions = {}) {
   });
 }
 
-export async function getTelemetries(blockId: number | string, options: ApiOptions = {}) {
-  return apiRequest<{ success: boolean; data: any }>(`/telemetry?block_id=${blockId}`, {
+export async function getTelemetries(blockId?: number | string, options: ApiOptions = {}) {
+  const query = blockId === undefined ? '' : `?block_id=${encodeURIComponent(blockId)}`;
+  return apiRequest<{ success: boolean; data: any }>(`/telemetry${query}`, {
     token: options.token,
+  });
+}
+
+export async function getDevices(options: ApiOptions = {}) {
+  return apiRequest<{ success: boolean; data: any[] }>('/devices', { token: options.token });
+}
+
+export async function getFarms(options: ApiOptions = {}) {
+  return apiRequest<{ success: boolean; data: any[] }>('/farm', { token: options.token });
+}
+
+export async function importTelemetries(blockId: number | string, readings: { sensor_type: string; value: number; unit: string; measured_at: string }[], options: ApiOptions = {}) {
+  return apiRequest<{ success: boolean; accepted: number; source: string }>('/telemetry/import', {
+    method: 'POST', token: options.token,
+    body: JSON.stringify({ block_id: blockId, readings }),
   });
 }
 

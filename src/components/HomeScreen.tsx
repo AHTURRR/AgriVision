@@ -1,16 +1,18 @@
-import React from 'react';
-import { ASSETS } from '../data/mockData';
+﻿import React from 'react';
 import { ActiveTab, DiagnosticRecord, UserProfile } from '../types';
+import { isDiagnosisUncertain } from '../utils/diagnosis';
 
 interface Props {
   setActiveTab: (tab: ActiveTab) => void;
-  latestDiagnosis: DiagnosticRecord;
+  latestDiagnosis: DiagnosticRecord | null;
+  summary: { total_scans?: number; verified_diagnoses?: number; telemetry_available?: boolean } | null;
   user: UserProfile;
 }
 
-export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, user }) => {
+export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, summary, user }) => {
   const firstName = user.name.split('/')[0].trim() || user.name;
-  const isVerified = latestDiagnosis.isVerified || latestDiagnosis.feedback === 'Sesuai';
+  const isVerified = !!latestDiagnosis && (latestDiagnosis.isVerified || latestDiagnosis.feedback === 'Sesuai');
+  const uncertain = !!latestDiagnosis && isDiagnosisUncertain(latestDiagnosis.status);
 
   return (
     <div className="flex flex-col w-full max-w-5xl mx-auto gap-3 pb-4">
@@ -37,10 +39,15 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
             wb_sunny
           </span>
           <span className="text-xs font-bold text-[#123F23] tabular-nums">
-            Cerah 29°C • Baik Foto
+            Data cuaca belum tersedia
           </span>
         </div>
       </section>
+
+      {summary && <section className="grid grid-cols-2 gap-2 text-xs">
+        <div className="bg-white rounded-xl border border-[#DCE2DA] p-3"><strong>{summary.total_scans ?? 0}</strong><span className="ml-1 text-[#4A5A4E]">diagnosis tersimpan</span></div>
+        <div className="bg-white rounded-xl border border-[#DCE2DA] p-3"><strong>{summary.verified_diagnoses ?? 0}</strong><span className="ml-1 text-[#4A5A4E]">dengan feedback</span></div>
+      </section>}
 
       {/* 2. Main Split Grid: Primary Camera Action + Latest Result */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
@@ -106,14 +113,12 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
             </button>
           </div>
 
+          {latestDiagnosis ? <>
           <div className="flex items-center gap-3">
-            <img
-              width={64}
-              height={64}
-              className="w-16 h-16 rounded-xl object-cover flex-shrink-0 bg-[#ECEAE2] border border-[#E6EAE4]"
-              alt={latestDiagnosis.diseaseName}
-              src={latestDiagnosis.image || ASSETS.chiliLeafThumbnail}
-            />
+            {latestDiagnosis.image ? <img
+              width={64} height={64} className="w-16 h-16 rounded-xl object-cover flex-shrink-0 bg-[#ECEAE2] border border-[#E6EAE4]"
+              alt={latestDiagnosis.diseaseName} src={latestDiagnosis.image}
+            /> : <div className="w-16 h-16 rounded-xl flex-shrink-0 bg-[#ECEAE2] border border-[#E6EAE4] flex items-center justify-center text-[#4A5A4E]"><span aria-hidden="true" className="material-symbols-outlined">image</span></div>}
             <div className="min-w-0 flex-1">
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
@@ -122,7 +127,7 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
                     : 'bg-[#FBF3DB] text-[#7A4F00]'
                 }`}
               >
-                {isVerified ? 'Sudah Cocok' : 'Perlu Dicek'} • {latestDiagnosis.confidence}%
+                {isVerified ? 'Sudah Cocok' : 'Perlu Dicek'} â€¢ {latestDiagnosis.confidence}%
               </span>
               <h3 className="text-sm sm:text-base font-bold text-[#14261C] truncate mt-1">
                 {latestDiagnosis.diseaseName}
@@ -148,6 +153,7 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
               </span>
             </button>
           </div>
+          </> : <p className="py-8 text-sm text-[#4A5A4E]">Belum ada diagnosis dari backend.</p>}
         </section>
       </div>
 
@@ -216,3 +222,4 @@ export const HomeScreen: React.FC<Props> = ({ setActiveTab, latestDiagnosis, use
     </div>
   );
 };
+

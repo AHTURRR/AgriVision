@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { exportToCSV, exportToPDF } from '../utils/exportReport';
 import { verifyDiagnosis } from '../utils/api';
+import { diagnosisStatusLabel, isDiagnosisUncertain } from '../utils/diagnosis';
 import { ActiveTab, DiagnosticRecord, SensorTelemetry, UserProfile } from '../types';
 
 const USE_API = !!(import.meta.env.VITE_API_BASE_URL);
@@ -26,6 +27,8 @@ export const DetailScreen: React.FC<Props> = ({
     diagnosis.feedback || null
   );
   const [isSaved, setIsSaved] = useState(false);
+  const uncertain = isDiagnosisUncertain(diagnosis.status);
+  const hasResult = !uncertain && diagnosis.confidence > 0;
 
   useEffect(() => {
     setFeedback(diagnosis.feedback || null);
@@ -110,18 +113,18 @@ export const DetailScreen: React.FC<Props> = ({
           {/* Compact Photo + Summary Card */}
           <section className="bg-white rounded-2xl border border-[#DCE2DA] shadow-[0_1px_2px_rgba(20,38,28,0.06)] overflow-hidden">
             <div className="relative w-full h-44 sm:h-48 bg-[#14261C]">
-              <img
+              {diagnosis.image ? <img
                 alt={`Foto daun: ${diagnosis.diseaseName}`}
                 className="w-full h-full object-cover block"
                 src={diagnosis.image}
-              />
+              /> : <div className="w-full h-full flex items-center justify-center text-white/80 text-sm">Foto tidak tersedia pada halaman ini.</div>}
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30 pointer-events-none"></div>
 
               <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 z-10">
                 <span className="px-2.5 py-1 rounded-lg bg-black/75 text-white text-[11px] font-semibold">
                   {diagnosis.block}
                 </span>
-                <button
+                {diagnosis.heatmapCoords.width !== '0' && <button
                   type="button"
                   onClick={() => setHeatmapVisible(!heatmapVisible)}
                   className="h-8 px-2.5 rounded-lg bg-white text-[#14261C] text-[11px] font-bold flex items-center gap-1 btn-press"
@@ -130,10 +133,10 @@ export const DetailScreen: React.FC<Props> = ({
                     {heatmapVisible ? 'visibility_off' : 'visibility'}
                   </span>
                   <span>{heatmapVisible ? 'Foto Polos' : 'Titik Bercak'}</span>
-                </button>
+                </button>}
               </div>
 
-              {heatmapVisible && (
+              {heatmapVisible && diagnosis.heatmapCoords.width !== '0' && (
                 <div className="absolute inset-0 pointer-events-none">
                   <div
                     className="absolute -translate-x-1/2 -translate-y-1/2 w-20 h-20 rounded-full border-2 border-[#FF8A80] bg-[#E53935]/20 flex items-center justify-center"
@@ -147,17 +150,17 @@ export const DetailScreen: React.FC<Props> = ({
               )}
 
               <div className="absolute bottom-2.5 left-3 right-3 text-white text-xs font-medium z-10 truncate">
-                {diagnosis.crop} • {diagnosis.dateStr}
+                {diagnosis.crop} â€¢ {diagnosis.dateStr}
               </div>
             </div>
 
             <div className="p-3.5 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="px-2.5 py-0.5 rounded-full bg-[#FBF3DB] text-[#7A4F00] text-[11px] font-bold">
-                  Dugaan Awal Aplikasi
+                  {uncertain ? diagnosisStatusLabel(diagnosis.status) : 'Indikasi model'}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#EDF5EE] text-[#123F23] text-[11px] font-bold tabular-nums">
-                  Kemiripan {diagnosis.confidence}%
+                <span className="px-2.5 py-0.5 rounded-full bg-[#F6F5F0] text-[#14261C] text-[11px] font-bold tabular-nums">
+                  {diagnosis.accuracyLabel}
                 </span>
               </div>
 
@@ -165,8 +168,9 @@ export const DetailScreen: React.FC<Props> = ({
                 <h1 className="text-lg sm:text-xl font-bold text-[#14261C] leading-tight">
                   {diagnosis.diseaseName}
                 </h1>
+                {diagnosis.modelVersion && <p className="text-[11px] text-[#4A5A4E] mt-1">Model {diagnosis.modelVersion} Â· {diagnosis.modelProvider || 'lokal'}</p>}
                 <p className="text-xs text-[#4A5A4E] mt-0.5">
-                  {diagnosis.category} ({diagnosis.latinName})
+                  {uncertain ? 'Hasil ini bukan diagnosis pasti. Gunakan sebagai rujukan awal dan cek kondisi nyata di lapangan.' : ` ()`}
                 </p>
               </div>
             </div>
@@ -331,8 +335,14 @@ export const DetailScreen: React.FC<Props> = ({
           <div className="p-2.5 rounded-xl bg-[#FBF3DB] border border-[#E6D095] text-xs text-[#5C3B00] leading-snug">
             <strong>Catatan:</strong> {diagnosis.limitations}
           </div>
+          {uncertain && (
+            <div className="p-2.5 rounded-xl bg-[#F6F5F0] border border-[#DCE2DA] text-xs text-[#3E5244] leading-snug">
+              <strong>Saran:</strong> ambil foto ulang dengan daun jelas (1 daun, terang, fokus pada bercak) atau minta konfirmasi petugas PPL/ahli tanaman.
+            </div>
+          )}
         </section>
       </div>
     </div>
   );
 };
+
