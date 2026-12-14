@@ -148,6 +148,41 @@ export interface EducationModule {
   tag: string;
   tagIcon: string;
   content: string[];
+  authors?: string;
+  year?: number;
+  journalSource?: string;
+  doiOrRef?: string;
+  diseaseTags?: string[];
+  keyFindings?: string[];
+  fieldAction?: string;
+}
+
+export type AgentTone = 'petani' | 'agronomis';
+
+export interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  mode?: 'llm' | 'local_knowledge';
+  model?: string;
+}
+
+export interface SensorDeviceItem {
+  id: number;
+  farm_block_id: number;
+  device_uid: string;
+  name: string;
+  enabled: boolean;
+  last_seen_at: string | null;
+  block?: { id: number; name: string; farm_id: number };
+}
+
+export interface FarmBlockItem {
+  id: number;
+  name: string;
+  crop_type?: string;
+  area_hectares?: number;
 }
 
 export interface QuizQuestion {

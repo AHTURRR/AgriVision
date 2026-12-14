@@ -166,9 +166,9 @@ export const Dashboard: React.FC = () => {
           <div>
             <div className="text-lg sm:text-xl font-bold text-[#1F2937] flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-              Gemini 2.0
+              YOLO CV v1
             </div>
-            <p className="text-[11px] sm:text-xs text-[#64748B] mt-1">Siap memproses citra</p>
+            <p className="text-[11px] sm:text-xs text-[#64748B] mt-1">Siap memproses citra daun</p>
           </div>
         </Card>
 

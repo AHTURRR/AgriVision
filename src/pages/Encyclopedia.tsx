@@ -1,579 +1,334 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { educationApi } from '../services/api';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { BookOpen, Bot, Phone, Search, Sparkles, X } from 'lucide-react';
+import { EDUCATION_MODULES, QUIZ_DATA } from '../data/mockData';
+import { diagnosisApi } from '../services/api';
 import { EducationModule } from '../types';
-import { 
-  BookOpen, 
-  Search, 
-  ShieldCheck, 
-  Sparkles, 
-  ChevronRight, 
-  HelpCircle, 
-  CheckCircle2, 
-  X, 
-  AlertCircle, 
-  Layers, 
-  Clock, 
-  Award,
-  ArrowRight,
-  Filter
-} from 'lucide-react';
-import { Card, CardBody, CardHeader } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
-import { Modal } from '../components/ui/Modal';
-import { Alert } from '../components/ui/Alert';
 
-// Curated verified plant diseases encyclopedia data
-const DEFAULT_DISEASES: Array<{
-  id: string;
-  name: string;
-  latinName: string;
-  cropCategory: string;
-  cropName: string;
-  severity: 'Rendah' | 'Sedang' | 'Tinggi';
-  symptoms: string[];
-  cause: string;
-  prevention: string[];
-  treatment: string[];
-  imageUrl: string;
-}> = [
-  {
-    id: 'bercak-daun-cokelat',
-    name: 'Bercak Daun Cokelat',
-    latinName: 'Bipolaris oryzae / Helminthosporium',
-    cropCategory: 'Padi & Pangan',
-    cropName: 'Padi, Jagung',
-    severity: 'Tinggi',
-    symptoms: [
-      'Bercak oval kecil berwarna cokelat dengan tepi gelap di permukaan daun',
-      'Pusat bercak berwarna kelabu keputihan pada daun yang sudah tua',
-      'Daun mengering prematur dan tanaman tampak terbakar jika infeksi parah',
-    ],
-    cause: 'Jamur patogen terbawa udara dan benih, berkembang pesat pada kelembapan >85% dan suhu 25-30°C.',
-    prevention: [
-      'Gunakan benih bersertifikat bebas patogen',
-      'Rotasi tanaman dengan legum atau palawija non-inang',
-      'Hindari pemupukan Nitrogen berlebih yang membuat daun terlalu rimbun',
-    ],
-    treatment: [
-      'Sanitasi daun dan sisa jerami yang terinfeksi setelah panen',
-      'Aplikasi fungisida kontak berbahan aktif Mankozeb atau Tembaga Hidroksida',
-      'Atur pengairan berselang (intermittent irrigation) untuk menekan kelembaban mikro',
-    ],
-    imageUrl:
-      'https://images.unsplash.com/photo-1597848212624-a19eb35e2651?auto=format&fit=crop&w=600&q=80',
-  },
-  {
-    id: 'hawar-daun-bakteri',
-    name: 'Hawar Daun Bakteri (Kresek)',
-    latinName: 'Xanthomonas oryzae pv. oryzae',
-    cropCategory: 'Padi & Pangan',
-    cropName: 'Padi',
-    severity: 'Tinggi',
-    symptoms: [
-      'Garis basah kebasahan di sepanjang tepi daun yang berubah menjadi kuning kecokelatan',
-      'Daun menggulung dan layu seperti tersiram air panas (fase kresek)',
-      'Keluar eksudat bakteri berupa butiran embun kuning saat pagi hari',
-    ],
-    cause: 'Bakteri masuk melalui pori air (hidatoda) atau luka mekanis pada daun tanaman saat hujan deras dan angin kencang.',
-    prevention: [
-      'Tanam varietas tahan seperti Inpari 32, Ciherang, atau varietas unggul setempat',
-      'Terapkan jarak tanam jajar legowo untuk sirkulasi udara optimal',
-      'Berikan pupuk Kalium (K) seimbang untuk memperkuat dinding sel daun',
-    ],
-    treatment: [
-      'Keringkan sawah selama beberapa hari untuk menghentikan penyebaran bakteri',
-      'Hindari penggunaan pestisida kimia berlebih yang merusak mikroba antagonis tanah',
-      'Semprotkan agens hayati Paenibacillus polymyxa atau Corynebacterium',
-    ],
-    imageUrl:
-      'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=600&q=80',
-  },
-  {
-    id: 'karat-daun-kopi',
-    name: 'Karat Daun Kopi',
-    latinName: 'Hemileia vastatrix',
-    cropCategory: 'Perkebunan',
-    cropName: 'Kopi Arabika & Robusta',
-    severity: 'Tinggi',
-    symptoms: [
-      'Bercak bulat kuning pucat di permukaan atas daun',
-      'Di permukaan bawah daun muncul serbuk oranye terang seperti bedak karat',
-      'Daun gugur massal sehingga cabang menjadi gundul dan produktivitas anjlok',
-    ],
-    cause: 'Spora jamur disebarkan oleh angin dan percikan air hujan pada perkebunan kopi yang ternaung terlalu rapat.',
-    prevention: [
-      'Lakukan pemangkasan pohon pelindung secara berkala agar cahaya matahari masuk',
-      'Tanam klon tahan karat daun seperti Andungsari atau Komposit',
-      'Jaga aerasi kebun dengan sanitasi gulma bawah tegakan',
-    ],
-    treatment: [
-      'Pangkas daun yang terinfeksi berat dan kubur jauh dari area kebun',
-      'Aplikasi fungisida protektan berbasis Tembaga Oksiklorida menjelang musim hujan',
-      'Tingkatkan nutrisi tanah dengan pupuk organik matang dan mulsa',
-    ],
-    imageUrl:
-      'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=600&q=80',
-  },
-  {
-    id: 'antraknosa-cabai',
-    name: 'Antraknosa / Patek Cabai',
-    latinName: 'Colletotrichum capsici',
-    cropCategory: 'Hortikultura',
-    cropName: 'Cabai Merah, Tomat, Terung',
-    severity: 'Tinggi',
-    symptoms: [
-      'Bercak melingkar cekung dengan lingkaran konsentris berwarna gelap',
-      'Bercak pada buah dan daun mengering dan mengerut seperti terbakar',
-      'Muncul titik-titik spora hitam di tengah bercak saat cuaca lembap',
-    ],
-    cause: 'Jamur terbawa benih dan bertahan pada sisa tanaman di tanah, spora menyebar cepat melalui percikan air hujan.',
-    prevention: [
-      'Rendam benih dalam air hangat atau larutan fungisida nabati sebelum semai',
-      'Gunakan mulsa plastik hitam perak untuk mencegah percikan tanah ke daun',
-      'Hindari penyiraman dengan semprotan overhead di sore/malam hari',
-    ],
-    treatment: [
-      'Petik dan musnahkan daun atau buah yang terserang agar tidak menulari tanaman lain',
-      'Semprotkan biofungisida Trichoderma harzianum sejak fase vegetatif',
-      'Aplikasi fungisida sistemik berbahan aktif Difenokonazol jika serangan melewati ambang ekonomi',
-    ],
-    imageUrl:
-      'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80',
-  },
-  {
-    id: 'embun-tepung',
-    name: 'Embun Tepung (Powdery Mildew)',
-    latinName: 'Podosphaera / Erysiphe cichoracearum',
-    cropCategory: 'Hortikultura',
-    cropName: 'Semangka, Melon, Mentimun, Cabai',
-    severity: 'Sedang',
-    symptoms: [
-      'Lapisan serbuk putih kelabu menyerupai bedak tabur di permukaan atas daun',
-      'Daun yang terserang menjadi kaku, mengeriting ke atas, dan mengering',
-      'Pertumbuhan tunas muda terhambat dan fotosintesis menurun drastis',
-    ],
-    cause: 'Jamur obligat yang berkembang pesat pada lingkungan kering dengan kelembapan malam tinggi dan sirkulasi udara rendah.',
-    prevention: [
-      'Berikan jarak tanam yang longgar agar daun tidak saling menutupi',
-      'Pilih lokasi penanaman yang mendapat penyinaran penuh sepanjang hari',
-      'Semprotkan air di pagi hari sesekali untuk mencuci spora kering sebelum berkecambah',
-    ],
-    treatment: [
-      'Semprotkan larutan baking soda (natrium bikarbonat) 5 gram/liter air dengan sedikit perekat',
-      'Gunakan minyak nimba (neem oil) organik pada gejala awal',
-      'Semprotkan fungisida berbahan aktif Belerang (Sulfur) secara merata',
-    ],
-    imageUrl:
-      'https://images.unsplash.com/photo-1530595467537-0b5996c41f2d?auto=format&fit=crop&w=600&q=80',
-  },
-  {
-    id: 'busuk-daun-fusarium',
-    name: 'Layu & Busuk Daun Fusarium',
-    latinName: 'Fusarium oxysporum',
-    cropCategory: 'Hortikultura',
-    cropName: 'Tomat, Cabai, Bawang Merah',
-    severity: 'Tinggi',
-    symptoms: [
-      'Tulang daun menguning dari daun bagian bawah lalu menjalar ke pucuk',
-      'Tanaman layu saat siang terik namun tampak segar kembali di pagi hari sebelum akhirnya mati permanen',
-      'Pembuluh batang berwarna cokelat kemerahan saat dibelah membujur',
-    ],
-    cause: 'Jamur tular tanah (soil-borne) yang bertahan bertahun-tahun dalam bentuk klamidospora di tanah.',
-    prevention: [
-      'Perbaiki drainase lahan agar tidak ada genangan air yang mengendap',
-      'Kapur tanah (Dolomit) untuk menaikkan pH tanah ke 6.0 – 6.8',
-      'Inokulasi tanah dengan jamur antagonis Trichoderma spp. saat olah tanah',
-    ],
-    treatment: [
-      'Cabut dan bakar tanaman yang layu permanen bersama perakarannya',
-      'Taburkan kapur tohor pada lubang bekas tanaman yang dicabut',
-      'Rotasi tanaman dengan tanaman bukan famili Solanaceae (seperti jagung atau padi)',
-    ],
-    imageUrl:
-      'https://images.unsplash.com/photo-1592417817098-8f3d6910985c?auto=format&fit=crop&w=600&q=80',
-  },
-];
+interface Props {
+  onOpenAgent?: (prompt?: string) => void;
+}
 
-// Interactive Quiz Questions for farmers
-const QUIZ_QUESTIONS = [
-  {
-    question: 'Kapan waktu terbaik mengambil foto daun untuk analisis AI agar tidak terjadi bayangan tebal?',
-    options: [
-      { text: 'Tengah malam dengan lampu senter handphone', isCorrect: false },
-      { text: 'Pagi atau sore hari dengan pencahayaan alami yang merata', isCorrect: true },
-      { text: 'Saat hujan deras sedang berlangsung', isCorrect: false },
-    ],
-    explanation: 'Pencahayaan alami pagi atau sore hari (08.00–10.00 atau 15.00–16.30) memberikan kontras optimal tanpa pantulan menyilaukan pada permukaan daun.',
-  },
-  {
-    question: 'Jika AI mendiagnosis indikasi Hawar Daun Bakteri (Kresek), langkah pertama apa yang paling bijak?',
-    options: [
-      { text: 'Langsung semprot seluruh kebun dengan pestisida kimia dosis maksimal', isCorrect: false },
-      { text: 'Kroscek fisik daun di lahan, amati adanya butiran eksudat embun kuning di pagi hari', isCorrect: true },
-      { text: 'Mengabaikan karena tanaman pasti sembuh sendiri', isCorrect: false },
-    ],
-    explanation: 'AI adalah alat bantu deteksi awal. Petani bijak selalu memverifikasi langsung kondisi lapangan sebelum mengambil tindakan pengendalian.',
-  },
-  {
-    question: 'Apa fungsi utama penaburan kapur Dolomit pada lahan yang rentan penyakit layu Fusarium?',
-    options: [
-      { text: 'Menaikkan pH tanah sehingga patogen jamur asam terhambat berkembang', isCorrect: true },
-      { text: 'Membuat daun tanaman menjadi berwarna putih', isCorrect: false },
-      { text: 'Menggantikan fungsi air irigasi', isCorrect: false },
-    ],
-    explanation: 'Jamur Fusarium berkembang pesat pada tanah masam (pH rendah). Kapur pertanian menetralkan pH ke kisaran 6.0-6.8 yang menekan spora Fusarium.',
-  },
-];
+function isModuleRelated(mod: EducationModule, diseaseQuery: string): boolean {
+  const q = diseaseQuery.trim().toLowerCase();
+  if (!q || q === 'belum teridentifikasi') return false;
+  const words = q.split(/\s+/).filter((w) => w.length >= 3);
+  const haystack = [mod.title, mod.summary, mod.tag, ...(mod.diseaseTags || [])]
+    .join(' ')
+    .toLowerCase();
+  if (haystack.includes(q)) return true;
+  return words.some((w) => haystack.includes(w));
+}
 
-export const Encyclopedia: React.FC = () => {
-  const [diseases, setDiseases] = useState<typeof DEFAULT_DISEASES>(DEFAULT_DISEASES);
-  const [selectedDisease, setSelectedDisease] = useState<(typeof DEFAULT_DISEASES)[0] | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-
-  // Quiz State
-  const [quizIndex, setQuizIndex] = useState(0);
-  const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
-  const [quizScore, setQuizScore] = useState(0);
-  const [showExplanation, setShowExplanation] = useState(false);
+export const Encyclopedia: React.FC<Props> = ({ onOpenAgent }) => {
+  const [searchParams] = useSearchParams();
+  const queryDisease = searchParams.get('disease') || '';
+  const [latestDisease, setLatestDisease] = useState<string>(queryDisease);
+  const [filterMode, setFilterMode] = useState<'related' | 'all'>(
+    queryDisease ? 'related' : 'all'
+  );
+  const [search, setSearch] = useState('');
+  const [activeModule, setActiveModule] = useState<EducationModule | null>(null);
+  const [selectedAnswer, setSelectedAnswer] = useState<'A' | 'B' | 'C' | null>(null);
 
   useEffect(() => {
-    const fetchBackendModules = async () => {
-      try {
-        const modules = await educationApi.getModules();
-        if (modules && modules.length > 0) {
-          const mappedRemote: typeof DEFAULT_DISEASES = modules.map((m: any) => {
-            let parsedContent: string[] = [];
-            if (typeof m.content === 'string') {
-              try {
-                parsedContent = JSON.parse(m.content);
-              } catch {
-                parsedContent = [m.content];
-              }
-            } else if (Array.isArray(m.content)) {
-              parsedContent = m.content;
-            }
-
-            return {
-              id: String(m.id || m.title),
-              name: m.title,
-              latinName: m.badge || m.tag || 'Patogen Pertanian',
-              cropCategory: m.category || 'Padi & Pangan',
-              cropName: m.tag || 'Tanaman Budidaya',
-              severity: 'Tinggi',
-              symptoms: parsedContent.slice(0, 2),
-              cause: m.summary,
-              prevention: parsedContent.slice(2, 3),
-              treatment: parsedContent.slice(3),
-              imageUrl: m.image || 'https://images.unsplash.com/photo-1597848212624-a19eb35e2651?auto=format&fit=crop&w=600&q=80',
-            };
-          });
-
-          // Merge backend modules with defaults ensuring no duplicate titles
-          const existingTitles = new Set(mappedRemote.map((r) => r.name.toLowerCase()));
-          const extraDefaults = DEFAULT_DISEASES.filter((d) => !existingTitles.has(d.name.toLowerCase()));
-
-          setDiseases([...mappedRemote, ...extraDefaults]);
+    if (queryDisease) {
+      setLatestDisease(queryDisease);
+      setFilterMode('related');
+      return;
+    }
+    diagnosisApi
+      .getHistory()
+      .then((items) => {
+        const first = items?.[0];
+        if (first?.disease_name) {
+          setLatestDisease(first.disease_name);
+          setFilterMode('related');
         }
-      } catch (err) {
-        console.warn('Backend education modules offline, using curated local data:', err);
-      }
-    };
+      })
+      .catch(() => {});
+  }, [queryDisease]);
 
-    fetchBackendModules();
-  }, []);
+  const relatedModules = useMemo(() => {
+    if (!latestDisease) return [];
+    return EDUCATION_MODULES.filter((m) => isModuleRelated(m, latestDisease));
+  }, [latestDisease]);
 
-  const categories = ['all', 'Padi & Pangan', 'Hortikultura', 'Perkebunan'];
-
-  const filteredDiseases = useMemo(() => {
-    return diseases.filter((d) => {
-      const matchCategory = selectedCategory === 'all' || d.cropCategory === selectedCategory;
-      const matchSearch =
-        d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        d.latinName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        d.cropName.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchCategory && matchSearch;
-    });
-  }, [diseases, searchQuery, selectedCategory]);
-
-  const handleAnswer = (optionIdx: number, isCorrect: boolean) => {
-    if (selectedAnswer !== null) return;
-    setSelectedAnswer(optionIdx);
-    setShowExplanation(true);
-    if (isCorrect) {
-      setQuizScore((prev) => prev + 1);
-    }
-  };
-
-  const handleNextQuiz = () => {
-    setSelectedAnswer(null);
-    setShowExplanation(false);
-    if (quizIndex < QUIZ_QUESTIONS.length - 1) {
-      setQuizIndex((prev) => prev + 1);
-    } else {
-      setQuizIndex(0); // reset loop
-    }
-  };
+  const displayedModules = useMemo(() => {
+    const base =
+      filterMode === 'related' && relatedModules.length > 0
+        ? relatedModules
+        : EDUCATION_MODULES;
+    const q = search.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((m) =>
+      [m.title, m.summary, m.tag, m.authors || '', m.journalSource || '']
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [filterMode, relatedModules, search]);
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
-      {/* Top Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#14532D] via-[#166534] to-[#15803D] text-white p-6 sm:p-10 shadow-lg shadow-emerald-950/20 border border-emerald-700/50">
-        <div className="relative z-10 space-y-2 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-[#DCFCE7] text-xs font-semibold">
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Pusat Literasi & Ensiklopedia Pertanian</span>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-4">
+      <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-[#DCFCE7] text-[#14532D] flex items-center justify-center shrink-0">
+            <BookOpen className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-            Ensiklopedia Penyakit Tanaman
-          </h1>
-          <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed">
-            Kenali gejala, penyebab patologi, tindakan preventif, dan solusi pengobatan ramah lingkungan untuk berbagai komoditas pangan dan hortikultura.
-          </p>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        {/* Search */}
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Cari nama penyakit, komoditas (cabai, padi, kopi)..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-[#E2E8F0] rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-[#14532D] transition-colors shadow-2xs"
-          />
+          <div>
+            <h1 className="text-xl font-extrabold text-[#0F172A]">
+              Edukasi & Jurnal Agronomi Terkait
+            </h1>
+            <p className="text-xs sm:text-sm text-[#64748B]">
+              Jurnal ilmiah & panduan lapangan yang terhubung dengan hasil analisis AI Anda.
+            </p>
+          </div>
         </div>
 
-        {/* Category Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-          {categories.map((cat) => (
+        <div className="flex items-center gap-2">
+          {onOpenAgent && (
             <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                selectedCategory === cat
-                  ? 'bg-[#14532D] text-white shadow-xs'
-                  : 'bg-white border border-[#E2E8F0] text-slate-600 hover:bg-slate-50'
-              }`}
+              type="button"
+              onClick={() =>
+                onOpenAgent(
+                  latestDisease
+                    ? `Rangkumkan poin jurnal dan penanganan untuk ${latestDisease}.`
+                    : 'Rekomendasikan jurnal agronomi yang relevan untuk kebun saya.'
+                )
+              }
+              className="h-9 px-3.5 rounded-xl bg-[#DCFCE7] border border-[#BBF7D0] text-[#14532D] text-xs font-bold flex items-center gap-1.5"
             >
-              {cat === 'all' ? 'Semua Komoditas' : cat}
+              <Bot className="w-4 h-4" />
+              <span>Ringkas via AI</span>
             </button>
-          ))}
+          )}
+          <a
+            href="tel:08001234567"
+            className="h-9 px-3.5 rounded-xl bg-[#14532D] text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <Phone className="w-4 h-4" />
+            <span>Telepon PPL</span>
+          </a>
         </div>
       </div>
 
-      {/* Encyclopedia Grid */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filteredDiseases.map((disease) => (
-          <Card
-            key={disease.id}
-            hoverable
-            onClick={() => setSelectedDisease(disease)}
-            className="cursor-pointer flex flex-col justify-between overflow-hidden group border border-[#E2E8F0]"
-          >
-            <div>
-              {/* Photo Banner */}
-              <div className="relative h-44 bg-slate-100 overflow-hidden">
-                <img
-                  src={disease.imageUrl}
-                  alt={disease.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-                <div className="absolute top-3 left-3">
-                  <Badge variant="primary" size="sm">
-                    {disease.cropCategory}
-                  </Badge>
-                </div>
-                <div className="absolute top-3 right-3">
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full shadow-2xs ${
-                      disease.severity === 'Tinggi'
-                        ? 'bg-rose-500 text-white'
-                        : 'bg-amber-500 text-white'
-                    }`}
-                  >
-                    Risiko {disease.severity}
-                  </span>
-                </div>
-              </div>
-
-              {/* Card Body */}
-              <div className="p-5 space-y-2">
-                <h3 className="text-base sm:text-lg font-bold text-gray-900 group-hover:text-[#14532D] transition-colors leading-snug">
-                  {disease.name}
-                </h3>
-                <p className="text-xs italic text-[#64748B]">{disease.latinName}</p>
-
-                <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed pt-1">
-                  {disease.cause}
-                </p>
-
-                <div className="pt-2 text-[11px] text-[#64748B] flex items-center gap-1 font-medium">
-                  <Layers className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Tanaman rentan: {disease.cropName}</span>
-                </div>
-              </div>
+      {latestDisease && latestDisease !== 'Belum teridentifikasi' && (
+        <div className="rounded-2xl bg-[#DCFCE7]/60 border border-[#BBF7D0] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs sm:text-sm text-[#0F172A]">
+            <Sparkles className="w-4 h-4 text-[#14532D] shrink-0" />
+            <span>
+              Menampilkan jurnal terkait hasil analisis AI:{' '}
+              <strong className="text-[#14532D]">{latestDisease}</strong>
+              {relatedModules.length > 0
+                ? ` (${relatedModules.length} jurnal cocok)`
+                : ' (menampilkan seluruh katalog)'}
+            </span>
+          </div>
+          {relatedModules.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFilterMode('related')}
+                className={`h-8 px-3 rounded-lg text-xs font-bold ${
+                  filterMode === 'related'
+                    ? 'bg-[#14532D] text-white'
+                    : 'bg-white text-[#14532D] border border-[#BBF7D0]'
+                }`}
+              >
+                Terkait Analisis
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode('all')}
+                className={`h-8 px-3 rounded-lg text-xs font-bold ${
+                  filterMode === 'all'
+                    ? 'bg-[#14532D] text-white'
+                    : 'bg-white text-[#14532D] border border-[#BBF7D0]'
+                }`}
+              >
+                Semua ({EDUCATION_MODULES.length})
+              </button>
             </div>
+          )}
+        </div>
+      )}
 
-            <div className="p-5 pt-0 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-[#14532D] group-hover:text-[#16A34A]">
-              <span>Pelajari Penanganan &rarr;</span>
-              <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-            </div>
-          </Card>
-        ))}
+      <div className="relative">
+        <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cari judul jurnal, penulis, atau penyakit (mis. bercak, hawar, virus)..."
+          className="w-full h-10 pl-10 pr-4 rounded-xl bg-white border border-[#E2E8F0] text-sm focus:outline-none focus:border-[#14532D]"
+        />
       </div>
 
-      {/* Interactive Farmer Pathology Quiz */}
-      <Card className="border-2 border-emerald-200 bg-[#F0FDF4]/50 overflow-hidden">
-        <CardHeader
-          title="Kuis Literasi Patologi Tanaman"
-          subtitle="Uji pemahaman Anda dalam mengenali dan menangani penyakit di lapangan"
-          action={
-            <div className="flex items-center gap-1.5 px-3 py-1 bg-[#DCFCE7] text-[#14532D] text-xs font-bold rounded-full">
-              <Award className="w-4 h-4 text-emerald-700" />
-              <span>Skor: {quizScore} / {QUIZ_QUESTIONS.length}</span>
-            </div>
-          }
-        />
-        <CardBody className="pt-2 space-y-4">
-          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-emerald-100 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between text-xs text-[#64748B]">
-              <span className="font-bold text-[#14532D]">Pertanyaan {quizIndex + 1} dari {QUIZ_QUESTIONS.length}</span>
-            </div>
-
-            <h4 className="text-sm sm:text-base font-bold text-gray-900 leading-snug">
-              {QUIZ_QUESTIONS[quizIndex].question}
-            </h4>
-
-            {/* Options */}
-            <div className="space-y-2 pt-1">
-              {QUIZ_QUESTIONS[quizIndex].options.map((opt, oIdx) => {
-                const isChosen = selectedAnswer === oIdx;
-                let optStyle = 'border-[#E2E8F0] hover:bg-slate-50 text-slate-700';
-
-                if (showExplanation) {
-                  if (opt.isCorrect) {
-                    optStyle = 'border-emerald-500 bg-emerald-50 text-emerald-900 font-bold';
-                  } else if (isChosen && !opt.isCorrect) {
-                    optStyle = 'border-rose-400 bg-rose-50 text-rose-800';
-                  }
-                }
-
-                return (
-                  <button
-                    key={oIdx}
-                    onClick={() => handleAnswer(oIdx, opt.isCorrect)}
-                    disabled={showExplanation}
-                    className={`w-full p-3 rounded-xl border text-left text-xs sm:text-sm transition-all flex items-start gap-2.5 cursor-pointer ${optStyle}`}
-                  >
-                    <span className="w-5 h-5 rounded-full border border-slate-300 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                      {String.fromCharCode(65 + oIdx)}
-                    </span>
-                    <span className="flex-1">{opt.text}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Explanation */}
-            {showExplanation && (
-              <div className="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 leading-relaxed animate-in fade-in">
-                <span className="font-bold block mb-1">Penjelasan Agronomis:</span>
-                {QUIZ_QUESTIONS[quizIndex].explanation}
-                <div className="mt-3 flex justify-end">
-                  <Button variant="primary" size="sm" onClick={handleNextQuiz}>
-                    {quizIndex < QUIZ_QUESTIONS.length - 1 ? 'Pertanyaan Berikutnya →' : 'Ulangi Kuis ↺'}
-                  </Button>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-7 flex flex-col gap-3">
+          {displayedModules.map((mod) => {
+            const isRel = !!latestDisease && isModuleRelated(mod, latestDisease);
+            return (
+              <article
+                key={mod.id}
+                className={`bg-white rounded-2xl p-4 border shadow-xs flex items-start gap-3.5 ${
+                  isRel ? 'border-[#14532D] ring-1 ring-[#14532D]/15' : 'border-[#E2E8F0]'
+                }`}
+              >
+                <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-slate-100">
+                  {mod.image ? (
+                    <img src={mod.image} alt={mod.title} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full bg-[#14532D] text-white flex items-center justify-center">
+                      <BookOpen className="w-6 h-6" />
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
-        </CardBody>
-      </Card>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                    <span className="font-bold text-[#14532D]">{mod.readingTime}</span>
+                    {mod.year && <span className="text-[#64748B]">• {mod.year}</span>}
+                    {isRel && (
+                      <span className="px-2 py-0.5 rounded bg-[#DCFCE7] text-[#14532D] font-bold">
+                        Cocok dengan Analisis AI
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-sm font-bold text-[#0F172A] mt-0.5 leading-snug">
+                    {mod.title}
+                  </h3>
+                  {mod.journalSource && (
+                    <p className="text-[11px] font-semibold text-sky-700 truncate mt-0.5">
+                      {mod.journalSource}
+                    </p>
+                  )}
+                  <p className="text-xs text-[#64748B] line-clamp-2 mt-1">{mod.summary}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule(mod)}
+                  className="h-9 px-3.5 rounded-xl bg-[#DCFCE7] text-[#14532D] text-xs font-bold shrink-0 hover:bg-[#BBF7D0]/70"
+                >
+                  Baca
+                </button>
+              </article>
+            );
+          })}
+        </div>
 
-      {/* Disease Detail Modal */}
-      {selectedDisease && (
-        <Modal
-          isOpen={!!selectedDisease}
-          onClose={() => setSelectedDisease(null)}
-          title={selectedDisease.name}
-          maxWidth="2xl"
+        <section className="lg:col-span-5 bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-xs flex flex-col gap-3">
+          <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wide">
+            {QUIZ_DATA.caseStudy}
+          </span>
+          <h2 className="text-base font-bold text-[#0F172A]">Latihan Keputusan Lapangan</h2>
+          <p className="text-xs sm:text-sm text-[#1E293B] bg-slate-50 rounded-xl p-3 border border-[#E2E8F0]">
+            {QUIZ_DATA.question}
+          </p>
+          <div className="flex flex-col gap-2">
+            {QUIZ_DATA.options.map((opt) => {
+              const selected = selectedAnswer === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSelectedAnswer(opt.id)}
+                  className={`text-left p-3 rounded-xl border text-xs transition-colors ${
+                    selected
+                      ? opt.isCorrect
+                        ? 'bg-[#DCFCE7] border-[#14532D] text-[#14532D]'
+                        : 'bg-red-50 border-red-400 text-red-800'
+                      : 'bg-white border-[#E2E8F0] hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="font-bold">
+                    {opt.id}. {opt.text}
+                  </div>
+                  {selected && <p className="mt-1 font-medium">{opt.explanation}</p>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {activeModule && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="space-y-5 max-h-[75vh] overflow-y-auto pr-1">
-            <div className="relative rounded-2xl overflow-hidden h-52 bg-slate-100">
-              <img
-                src={selectedDisease.imageUrl}
-                alt={selectedDisease.name}
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute top-3 left-3">
-                <Badge variant="primary">{selectedDisease.cropCategory}</Badge>
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden border border-[#E2E8F0] shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#14532D] truncate">
+                {activeModule.journalSource || activeModule.badge}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveModule(null)}
+                className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto flex flex-col gap-3">
+              <h2 className="text-lg font-bold text-[#0F172A]">{activeModule.title}</h2>
+              {(activeModule.authors || activeModule.doiOrRef) && (
+                <div className="text-xs text-[#64748B] bg-slate-50 rounded-xl p-3 border border-[#E2E8F0] flex flex-wrap gap-x-4 gap-y-1">
+                  {activeModule.authors && <span>Penulis: {activeModule.authors}</span>}
+                  {activeModule.year && <span>Tahun: {activeModule.year}</span>}
+                  {activeModule.doiOrRef && <span className="font-mono">{activeModule.doiOrRef}</span>}
+                </div>
+              )}
+              {activeModule.keyFindings && activeModule.keyFindings.length > 0 && (
+                <div className="rounded-xl bg-[#DCFCE7]/50 border border-[#BBF7D0] p-3.5">
+                  <h3 className="text-xs font-bold text-[#14532D] mb-1">Temuan Utama Jurnal</h3>
+                  <ul className="list-disc pl-4 text-xs text-[#0F172A] space-y-1">
+                    {activeModule.keyFindings.map((k, i) => (
+                      <li key={i}>{k}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="space-y-2.5 text-sm text-[#334155] leading-relaxed">
+                {activeModule.content.map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
               </div>
+              {activeModule.fieldAction && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                  <strong>Rekomendasi Lapangan: </strong>
+                  {activeModule.fieldAction}
+                </div>
+              )}
             </div>
-
-            <div>
-              <p className="text-xs italic text-emerald-800 font-semibold">{selectedDisease.latinName}</p>
-              <p className="text-xs text-[#64748B] mt-0.5">Tanaman rentan: {selectedDisease.cropName}</p>
-            </div>
-
-            {/* Penyebab */}
-            <div className="space-y-1">
-              <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider">Penyebab & Perkembangan:</h4>
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-100">
-                {selectedDisease.cause}
-              </p>
-            </div>
-
-            {/* Gejala Visual */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider">Gejala Visual di Lapangan:</h4>
-              <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700">
-                {selectedDisease.symptoms.map((s, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mt-2 shrink-0" />
-                    <span>{s}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Pencegahan */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">Tindakan Pencegahan (Preventif):</h4>
-              <ul className="space-y-1.5 text-xs sm:text-sm text-emerald-800 bg-[#F0FDF4] p-3 rounded-xl border border-emerald-100">
-                {selectedDisease.prevention.map((p, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
-                    <span>{p}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Pengobatan / Kuratif */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider">Rekomendasi Pengendalian (Kuratif):</h4>
-              <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 bg-amber-50/50 p-3 rounded-xl border border-amber-200/60">
-                {selectedDisease.treatment.map((t, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="font-bold text-amber-800 shrink-0">{idx + 1}.</span>
-                    <span>{t}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="pt-2 flex justify-end">
-              <Button variant="primary" size="sm" onClick={() => setSelectedDisease(null)}>
-                Tutup Informasi
-              </Button>
+            <div className="px-5 py-3 border-t border-[#E2E8F0] bg-slate-50 flex items-center justify-between">
+              {onOpenAgent ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = activeModule.title;
+                    setActiveModule(null);
+                    onOpenAgent(`Jelaskan penerapan praktis dari jurnal "${t}" untuk kebun saya.`);
+                  }}
+                  className="h-9 px-3.5 rounded-xl bg-[#14532D] text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Bot className="w-4 h-4" />
+                  <span>Tanya AI tentang Jurnal Ini</span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveModule(null)}
+                className="h-9 px-4 rounded-xl bg-white border border-[#E2E8F0] text-xs font-bold"
+              >
+                Tutup
+              </button>
             </div>
           </div>
-        </Modal>
+        </div>
       )}
     </div>
   );

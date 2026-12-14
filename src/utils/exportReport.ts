@@ -104,7 +104,10 @@ export function exportDiagnosesToPDF(records: DiagnosisRecord[], user?: User | n
     doc.text(`${records.length} Sampel Daun`, 18, y + 13);
     const completedCount = records.filter((r) => r.status === 'completed').length;
     doc.text(`${completedCount} Selesai dianalisis`, 80, y + 13);
-    doc.text('Google Gemini 2.0 Flash', 140, y + 13);
+    const engineLabel = records[0]?.ai_provider
+      ? `${records[0].ai_provider} (${records[0].ai_model_version || 'yolo-cv'})`
+      : 'AgriVision YOLO CV';
+    doc.text(engineLabel, 140, y + 13);
 
     y += 26;
 

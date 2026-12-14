@@ -7,10 +7,11 @@ return [
     | AI Diagnosis Driver
     |--------------------------------------------------------------------------
     |
-    | Supported: "mock", "gemini", "ninerouter", "multiprovider"
+    | Supported: "mock", "gemini", "ninerouter", "yolo_cv", "multiprovider"
     |
     | - "gemini": Direct Google Gemini API
     | - "ninerouter": 9Router / OpenRouter Gateway (OpenAI Compatible)
+    | - "yolo_cv": Self-hosted Computer Vision YOLO Microservice (FastAPI)
     | - "multiprovider": Auto-failover & multi-provider fallback chain
     | - "mock": Mock service for development/testing
     |
@@ -44,6 +45,18 @@ return [
         'model' => env('NINEROUTER_MODEL', 'google/gemini-2.5-flash'),
         'base_url' => env('NINEROUTER_BASE_URL', 'https://api.9router.com/v1'),
         'timeout' => (int) env('NINEROUTER_TIMEOUT', 60),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Custom Computer Vision (YOLO FastAPI) Configuration
+    |--------------------------------------------------------------------------
+    */
+
+    'yolo_cv' => [
+        'enabled' => filter_var(env('YOLO_CV_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'url' => env('YOLO_CV_URL', 'http://127.0.0.1:8001/predict'),
+        'timeout' => (int) env('YOLO_CV_TIMEOUT', 30),
     ],
 
 ];

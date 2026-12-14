@@ -95,11 +95,14 @@ export const diagnosisApi = {
     const response = await api.get(`/diagnoses/${id}/status`);
     return response.data.data as { id: number; status: string };
   },
-  upload: async (file: File, farmBlockId?: number | string) => {
+  upload: async (file: File, farmBlockId?: number | string, cropId?: number | string) => {
     const formData = new FormData();
     formData.append('image', file);
     if (farmBlockId) {
       formData.append('farm_block_id', String(farmBlockId));
+    }
+    if (cropId) {
+      formData.append('crop_id', String(cropId));
     }
     const response = await api.post('/diagnoses', formData, {
       headers: {
@@ -143,19 +146,96 @@ export const educationApi = {
   }
 };
 
+export const cropApi = {
+  getAll: async (): Promise<Array<{ id: number; name: string; latin_name?: string; type?: string }>> => {
+    const response = await api.get('/crops');
+    return response.data.data || [];
+  }
+};
+
 export const farmApi = {
   getFarm: async () => {
     const response = await api.get('/farm');
     return response.data.data;
   },
-  updateFarm: async (data: any) => {
+  updateFarm: async (data: { name: string; location?: string }) => {
     const response = await api.put('/farm', data);
     return response.data.data;
   },
   getBlocks: async () => {
     const response = await api.get('/farm/blocks');
     return response.data.data;
-  }
+  },
+  createBlock: async (data: { name: string; crop_type?: string; area_hectares?: number }) => {
+    const response = await api.post('/farm/blocks', data);
+    return response.data.data;
+  },
+  deleteBlock: async (blockId: number) => {
+    const response = await api.delete(`/farm/blocks/${blockId}`);
+    return response.data;
+  },
+};
+
+export const telemetryApi = {
+  list: async (blockId?: number | string) => {
+    const qs = blockId ? `?block_id=${encodeURIComponent(blockId)}` : '';
+    const response = await api.get(`/telemetry${qs}`);
+    return response.data.data?.data || response.data.data || [];
+  },
+  importReadings: async (
+    blockId: number | string,
+    readings: { sensor_type: string; value: number; unit: string; measured_at: string }[]
+  ) => {
+    const response = await api.post('/telemetry/import', { block_id: blockId, readings });
+    return response.data;
+  },
+};
+
+export const deviceApi = {
+  list: async () => {
+    const response = await api.get('/devices');
+    return response.data.data || [];
+  },
+  create: async (farmBlockId: number, name: string) => {
+    const response = await api.post('/devices', { farm_block_id: farmBlockId, name });
+    return response.data as { success: boolean; data: any; device_token: string; message?: string };
+  },
+  update: async (deviceId: number, payload: { name?: string; enabled?: boolean }) => {
+    const response = await api.patch(`/devices/${deviceId}`, payload);
+    return response.data.data;
+  },
+};
+
+export const agentApi = {
+  chat: async (payload: {
+    message: string;
+    diagnosis_id?: number | string;
+    preferred_tone?: 'petani' | 'agronomis';
+    history?: { role: 'user' | 'assistant'; content: string }[];
+  }) => {
+    const numericDiagId = payload.diagnosis_id
+      ? Number(String(payload.diagnosis_id).replace(/^diag-/, '')) || undefined
+      : undefined;
+    const response = await api.post('/agent/chat', {
+      ...payload,
+      diagnosis_id: numericDiagId,
+    });
+    return response.data.data as {
+      reply: string;
+      mode: 'llm' | 'local_knowledge';
+      model: string;
+      context_used: Record<string, any>;
+      suggestions: string[];
+    };
+  },
+  suggestions: async (diagnosisId?: number | string) => {
+    const numericDiagId = diagnosisId
+      ? Number(String(diagnosisId).replace(/^diag-/, '')) || undefined
+      : undefined;
+    const qs = numericDiagId ? `?diagnosis_id=${numericDiagId}` : '';
+    const response = await api.get(`/agent/suggestions${qs}`);
+    return (response.data.data || []) as string[];
+  },
 };
 
 export default api;

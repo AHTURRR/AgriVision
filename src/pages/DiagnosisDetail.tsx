@@ -42,6 +42,7 @@ export const DiagnosisDetail: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState(false);
   const [imageModalOpen, setImageModalOpen] = useState(false);
+  const [showDetections, setShowDetections] = useState(true);
 
   const pollingTimerRef = useRef<any>(null);
 
@@ -116,6 +117,20 @@ export const DiagnosisDetail: React.FC = () => {
   const imageUrl = getStorageUrl(diagnosis.image?.path || diagnosis.image_path);
   const currentVerification = diagnosis.verifications?.[0]?.status;
 
+  const detectionBoxes: Array<{
+    top: string;
+    left: string;
+    width: string;
+    height: string;
+    label?: string;
+    class_name?: string;
+  }> =
+    Array.isArray(diagnosis.detections) && diagnosis.detections.length > 0
+      ? diagnosis.detections
+      : diagnosis.heatmap_coords || diagnosis.heatmapCoords
+        ? [diagnosis.heatmap_coords || diagnosis.heatmapCoords]
+        : [];
+
   const confidenceScorePercent =
     diagnosis.confidence_score !== undefined && diagnosis.confidence_score !== null
       ? Math.round(
@@ -161,15 +176,59 @@ export const DiagnosisDetail: React.FC = () => {
         <div className="md:col-span-1 space-y-6">
           {/* Plant Leaf Image */}
           <Card className="overflow-hidden border border-[#E2E8F0] shadow-sm">
-            <div className="relative group bg-slate-100 min-h-[240px] flex items-center justify-center">
+            <div className="relative group bg-slate-100 min-h-[240px] flex items-center justify-center p-2">
               {imageUrl ? (
                 <>
-                  <img
-                    src={imageUrl}
-                    alt="Foto Daun yang Diperiksa"
-                    className="w-full h-64 object-cover cursor-pointer"
-                    onClick={() => setImageModalOpen(true)}
-                  />
+                  <div className="relative inline-block max-w-full">
+                    <img
+                      src={imageUrl}
+                      alt="Foto Daun yang Diperiksa"
+                      className="max-h-72 w-auto max-w-full object-contain rounded-lg cursor-pointer block"
+                      onClick={() => setImageModalOpen(true)}
+                    />
+                    {showDetections &&
+                      detectionBoxes.map((box, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            top: box.top,
+                            left: box.left,
+                            width: box.width,
+                            height: box.height,
+                          }}
+                          className={`absolute pointer-events-none rounded-md border-2 ${
+                            box.class_name === 'rice_healthy'
+                              ? 'border-emerald-400 bg-emerald-400/10'
+                              : idx === 0
+                                ? 'border-rose-500 bg-rose-500/10'
+                                : 'border-amber-400 bg-amber-400/10'
+                          }`}
+                        >
+                          {box.label && (
+                            <span
+                              className={`absolute -top-5 left-0 px-1.5 py-0.5 rounded text-[10px] font-bold text-white whitespace-nowrap shadow-xs ${
+                                box.class_name === 'rice_healthy'
+                                  ? 'bg-emerald-600'
+                                  : idx === 0
+                                    ? 'bg-rose-600'
+                                    : 'bg-amber-600'
+                              }`}
+                            >
+                              {box.label}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                  {detectionBoxes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDetections((v) => !v)}
+                      className="absolute bottom-3 left-3 bg-white/90 hover:bg-white text-slate-700 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold shadow-md transition-all cursor-pointer"
+                    >
+                      {showDetections ? 'Sembunyikan Box' : 'Tampilkan Box'}
+                    </button>
+                  )}
                   <button
                     onClick={() => setImageModalOpen(true)}
                     className="absolute bottom-3 right-3 bg-white/90 hover:bg-white text-slate-700 p-2 rounded-xl shadow-md transition-all opacity-90 group-hover:opacity-100 cursor-pointer"
@@ -217,7 +276,7 @@ export const DiagnosisDetail: React.FC = () => {
                   <div className="flex justify-between text-[11px] text-slate-400 pt-1">
                     <span>Engine</span>
                     <span className="font-medium text-slate-600">
-                      {diagnosis.ai_provider} ({diagnosis.ai_model_version || '2.0-flash'})
+                      {diagnosis.ai_provider} ({diagnosis.ai_model_version || 'yolo-cv'})
                     </span>
                   </div>
                 )}
@@ -313,19 +372,73 @@ export const DiagnosisDetail: React.FC = () => {
                   Model AI Sedang Menganalisis Sampel Daun
                 </h3>
                 <p className="text-xs sm:text-sm text-[#64748B] max-w-md mx-auto leading-relaxed">
-                  Google Gemini sedang memindai bercak patogen dan merumuskan langkah penanganan yang tepat. Halaman ini diperbarui secara otomatis.
+                  Model Computer Vision (YOLO) sedang melokalisasi bercak patogen dan merumuskan langkah penanganan yang tepat. Halaman ini diperbarui secara otomatis.
                 </p>
               </div>
             </Card>
           ) : (
             <>
+              {diagnosis.status === 'low_confidence' && (
+                <Alert type="warning" className="border-amber-300 bg-amber-50">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold text-amber-900">Objek Daun atau Gejala Kurang Jelas</p>
+                      <p className="text-xs text-amber-800 mt-0.5">
+                        Ambil foto ulang lebih dekat (15–25 cm), pastikan cahaya cukup dan helai daun berada di tengah frame.
+                      </p>
+                    </div>
+                    <Button variant="primary" size="sm" onClick={() => navigate('/diagnosis')} className="shrink-0">
+                      Foto Ulang
+                    </Button>
+                  </div>
+                </Alert>
+              )}
+
+              {diagnosis.status === 'failed' && (
+                <Alert type="error">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold">Analisis Computer Vision Gagal</p>
+                      <p className="text-xs mt-0.5">
+                        {diagnosis.limitations || 'Pastikan server FastAPI cv-service aktif dan model best.pt tersedia.'}
+                      </p>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => navigate('/diagnosis')} className="shrink-0 bg-white">
+                      Coba Lagi
+                    </Button>
+                  </div>
+                </Alert>
+              )}
+
               {/* Disease Identification Header */}
               <Card className="overflow-hidden border border-[#E2E8F0] shadow-sm">
                 <div className="p-6 sm:p-8 space-y-4">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#DCFCE7] text-[#14532D] text-xs font-bold">
-                    <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
-                    <span>Hasil Deteksi Patologi</span>
-                  </div>
+                  {(() => {
+                    const isHealthy =
+                      detectionBoxes[0]?.class_name === 'rice_healthy' ||
+                      (diagnosis.disease_name || '').toLowerCase().includes('sehat');
+                    const isLowOrFailed = diagnosis.status === 'low_confidence' || diagnosis.status === 'failed';
+                    return (
+                      <div
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+                          isLowOrFailed
+                            ? 'bg-amber-100 text-amber-900'
+                            : isHealthy
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-[#DCFCE7] text-[#14532D]'
+                        }`}
+                      >
+                        <ShieldCheck className={`w-4 h-4 ${isLowOrFailed ? 'text-amber-600' : 'text-[#16A34A]'}`} />
+                        <span>
+                          {isLowOrFailed
+                            ? 'Perlu Pengambilan Foto Ulang'
+                            : isHealthy
+                              ? 'Tanaman Terdeteksi Sehat'
+                              : 'Hasil Deteksi Patologi'}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   <div>
                     <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
@@ -440,12 +553,46 @@ export const DiagnosisDetail: React.FC = () => {
             >
               <X className="w-6 h-6" />
             </button>
-            <img
-              src={imageUrl}
-              alt="Foto Daun Ukuran Penuh"
-              className="max-h-[85vh] w-auto object-contain rounded-2xl shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            />
+            <div className="relative inline-block" onClick={(e) => e.stopPropagation()}>
+              <img
+                src={imageUrl}
+                alt="Foto Daun Ukuran Penuh"
+                className="max-h-[85vh] w-auto object-contain rounded-2xl shadow-2xl block"
+              />
+              {showDetections &&
+                detectionBoxes.map((box, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      top: box.top,
+                      left: box.left,
+                      width: box.width,
+                      height: box.height,
+                    }}
+                    className={`absolute pointer-events-none rounded-md border-2 ${
+                      box.class_name === 'rice_healthy'
+                        ? 'border-emerald-400 bg-emerald-400/10'
+                        : idx === 0
+                          ? 'border-rose-500 bg-rose-500/10'
+                          : 'border-amber-400 bg-amber-400/10'
+                    }`}
+                  >
+                    {box.label && (
+                      <span
+                        className={`absolute -top-6 left-0 px-2 py-0.5 rounded text-xs font-bold text-white whitespace-nowrap shadow-xs ${
+                          box.class_name === 'rice_healthy'
+                            ? 'bg-emerald-600'
+                            : idx === 0
+                              ? 'bg-rose-600'
+                              : 'bg-amber-600'
+                        }`}
+                      >
+                        {box.label}
+                      </span>
+                    )}
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       )}

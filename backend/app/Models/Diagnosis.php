@@ -14,11 +14,18 @@ class Diagnosis extends Model
     protected $casts = [
         'confidence_score' => 'float',
         'processing_time_ms' => 'integer',
+        'heatmap_coords' => 'array',
+        'detections' => 'array',
     ];
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function crop(): BelongsTo
+    {
+        return $this->belongsTo(Crop::class);
     }
 
     public function image(): HasOne

@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    'ai_agent' => [
+        'provider' => env('AI_AGENT_PROVIDER', 'local'),
+        'api_url' => env('AI_AGENT_API_URL'),
+        'api_key' => env('AI_AGENT_API_KEY'),
+        'model' => env('AI_AGENT_MODEL', 'agrivision-agronomy-local'),
+        'timeout' => (int) env('AI_AGENT_TIMEOUT', 30),
+    ],
+
 ];

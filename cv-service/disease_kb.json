@@ -1,0 +1,197 @@
+{
+  "rice_blast": {
+    "disease_name": "Blas Daun Padi",
+    "latin_name": "Pyricularia oryzae",
+    "category": "Jamur Patogenik Lapangan",
+    "limitations": "Model Computer Vision menganalisis gejala visual pada permukaan daun yang terfoto. Periksa juga leher malai dan buku batang di lapangan.",
+    "treatment_notes": "Kurangi pemupukan Nitrogen (Urea) berlebih, jaga jarak tanam untuk sirkulasi udara, dan pertimbangkan fungisida berbahan aktif trisiklazol atau azoksistrobin sesuai anjuran PPL.",
+    "symptoms": [
+      {
+        "number": 1,
+        "title": "Bercak Berbentuk Belah Ketupat",
+        "description": "Lesi memanjang dengan kedua ujung meruncing menyerupai belah ketupat atau mata."
+      },
+      {
+        "number": 2,
+        "title": "Pusat Abu-abu dengan Tepian Coklat",
+        "description": "Bagian tengah bercak berwarna putih keabu-abuan kering yang dikelilingi tepian coklat kemerahan."
+      },
+      {
+        "number": 3,
+        "title": "Potensi Menyatu Mengeringkan Daun",
+        "description": "Pada serangan lanjut, beberapa bercak dapat menyatu dan menyebabkan helai daun mengering."
+      }
+    ],
+    "actions": [
+      {
+        "letter": "A",
+        "title": "Evaluasi Pemupukan Nitrogen",
+        "description": "Hentikan sementara penambahan pupuk Urea yang memicu jaringan daun menjadi lunak dan rentan jamur."
+      },
+      {
+        "letter": "B",
+        "title": "Periksa Rumpun & Leher Malai",
+        "description": "Amati 5-10 rumpun di petak yang sama untuk memastikan penyakit belum menyebar ke leher malai (neck blast)."
+      },
+      {
+        "letter": "C",
+        "title": "Sanitasi & Aplikasi Fungisida Tepat Sasaran",
+        "description": "Bersihkan gulma inang di pematang dan konsultasikan aplikasi fungisida hayati atau kimia dosis anjuran."
+      }
+    ]
+  },
+  "rice_bacterial_leaf_blight": {
+    "disease_name": "Hawar Daun Bakteri (Kresek)",
+    "latin_name": "Xanthomonas oryzae pv. oryzae",
+    "category": "Bakteri Patogenik Vaskular",
+    "limitations": "Diagnosis didasarkan pada pola tepi daun yang menguning/mengering. Konfirmasi eksudat bakteri dapat diamati pada pagi hari saat daun masih berembun.",
+    "treatment_notes": "Terapkan pengairan berselang (intermittent irrigation), hindari penggenangan terus-menerus, dan gunakan agens hayati seperti Paenibacillus polymyxa atau Corynebacterium.",
+    "symptoms": [
+      {
+        "number": 1,
+        "title": "Garis Basah di Tepi atau Ujung Daun",
+        "description": "Infeksi awal muncul sebagai garis kebasah-basahan di tepi helai daun yang perlahan memanjang ke pangkal."
+      },
+      {
+        "number": 2,
+        "title": "Daun Menguning hingga Putih Kering (Kresek)",
+        "description": "Jaringan daun berubah kuning pucat lalu mengering seperti tersiram air panas."
+      },
+      {
+        "number": 3,
+        "title": "Batas Gelombang antara Sehat & Sakit",
+        "description": "Tepi bagian yang mengering sering membentuk pola bergelombang mengikuti tulang daun."
+      }
+    ],
+    "actions": [
+      {
+        "letter": "A",
+        "title": "Keringkan Petak Secara Berkala",
+        "description": "Lakukan pengairan berselang (kering-basah) untuk memutus penyebaran bakteri melalui air irigasi."
+      },
+      {
+        "letter": "B",
+        "title": "Hindari Pemangkasan Daun Saat Basah",
+        "description": "Jangan menyentuh atau memotong daun saat pagi hari berembun karena bakteri mudah menular lewat luka."
+      },
+      {
+        "letter": "C",
+        "title": "Aplikasikan Bakterisida / Agens Hayati",
+        "description": "Gunakan agen antagonis (Corynebacterium / Paenibacillus) atau bakterisida tembaga sesuai rekomendasi petugas lapangan."
+      }
+    ]
+  },
+  "rice_brown_spot": {
+    "disease_name": "Bercak Daun Cokelat Padi",
+    "latin_name": "Bipolaris oryzae",
+    "category": "Jamur Patogenik Lapangan",
+    "limitations": "Gejala bercak cokelat sering berkaitan dengan defisiensi hara Kalium (K) atau stres air. Perlu pengecekan kondisi kesuburan tanah di petak.",
+    "treatment_notes": "Perbaiki keseimbangan hara dengan pemupukan Kalium (KCL), jaga drainase petak, dan lakukan sanitasi daun yang terinfeksi berat.",
+    "symptoms": [
+      {
+        "number": 1,
+        "title": "Bercak Oval Berwarna Coklat Tua",
+        "description": "Muncul bintik-bintik bulat hingga lonjong berwarna coklat tua berukuran 2-5 mm yang tersebar di helai daun."
+      },
+      {
+        "number": 2,
+        "title": "Lingkaran Halo Kekuningan",
+        "description": "Tepian bercak dikelilingi gradasi warna kuning pucat pada jaringan daun di sekitarnya."
+      },
+      {
+        "number": 3,
+        "title": "Sebaran Merata pada Daun Tua",
+        "description": "Gejala umumnya lebih banyak ditemukan pada daun bagian bawah hingga tengah tanaman."
+      }
+    ],
+    "actions": [
+      {
+        "letter": "A",
+        "title": "Cek Kecukupan Hara Kalium (K)",
+        "description": "Evaluasi pemupukan KCL karena kekurangan Kalium membuat tanaman padi sangat rentan terhadap Bipolaris oryzae."
+      },
+      {
+        "letter": "B",
+        "title": "Perbaiki Sirkulasi & Drainase",
+        "description": "Pastikan petak tidak mengalami kekeringan ekstrem maupun genangan air yang terlalu lembap."
+      },
+      {
+        "letter": "C",
+        "title": "Sanitasi & Pengendalian Jamur",
+        "description": "Bersihkan sisa jerami terinfeksi setelah panen dan konsultasikan penggunaan fungisida kontak bila serangan meluas."
+      }
+    ]
+  },
+  "rice_tungro": {
+    "disease_name": "Penyakit Tungro Padi",
+    "latin_name": "Rice Tungro Bacilliform & Spherical Virus",
+    "category": "Penyakit Virus (Vektor Wereng Hijau)",
+    "limitations": "Model mendeteksi perubahan warna kuning-oranye pada daun. Pastikan memeriksa keberadaan vektor wereng hijau (Nephotettix virescens) dan kekerdilan rumpun.",
+    "treatment_notes": "Penyakit virus tidak dapat disembuhkan dengan fungisida. Fokus utama adalah mengendalikan vektor wereng hijau dan mencabut rumpun terinfeksi berat (eradikasi selektif).",
+    "symptoms": [
+      {
+        "number": 1,
+        "title": "Perubahan Warna Kuning hingga Oranye",
+        "description": "Helai daun muda menguning cerah hingga jingga kemerahan mulai dari ujung daun ke arah pangkal."
+      },
+      {
+        "number": 2,
+        "title": "Ujung Daun Agak Menggulung/Melintir",
+        "description": "Tekstur daun menjadi lebih kaku, pendek, dan ujungnya sedikit terpuntir."
+      },
+      {
+        "number": 3,
+        "title": "Pertumbuhan Rumpun Terhambat",
+        "description": "Jika terinfeksi pada fase vegetatif awal, anakan berkurang drastis dan tanaman tampak kerdil."
+      }
+    ],
+    "actions": [
+      {
+        "letter": "A",
+        "title": "Cek Keberadaan Wereng Hijau",
+        "description": "Periksa pangkal rumpun padi untuk mendeteksi populasi wereng hijau sebagai pembawa virus Tungro."
+      },
+      {
+        "letter": "B",
+        "title": "Cabut & Benamkan Rumpun Sakit Berat",
+        "description": "Lakukan roguing (pencabutan) pada tanaman yang sudah kerdil parah agar tidak menjadi sumber penularan."
+      },
+      {
+        "letter": "C",
+        "title": "Kendalikan Vektor Secara Terpadu",
+        "description": "Koordinasikan pengendalian wereng hijau secara serentak bersama kelompok tani atau petugas PPL setempat."
+      }
+    ]
+  },
+  "rice_healthy": {
+    "disease_name": "Daun Padi Sehat",
+    "latin_name": "Oryza sativa (Normal)",
+    "category": "Kondisi Normal / Sehat",
+    "limitations": "Permukaan daun yang terfoto tampak sehat tanpa lesi patogenik yang signifikan. Tetap lakukan pemantauan rutin pada bagian batang dan perakaran.",
+    "treatment_notes": "Pertahankan pola pemupukan berimbang, pengairan teratur, dan pemantauan berkala setiap minggu.",
+    "symptoms": [
+      {
+        "number": 1,
+        "title": "Warna Hijau Daun Merata",
+        "description": "Tidak ditemukan bercak nekrosis, garis basah tepi daun, maupun klorosis oranye khas virus."
+      },
+      {
+        "number": 2,
+        "title": "Struktur Helai Daun Utuh",
+        "description": "Permukaan dan tulang daun tampak segar serta tidak mengalami pelipatan atau pengeringan."
+      }
+    ],
+    "actions": [
+      {
+        "letter": "A",
+        "title": "Lanjutkan Perawatan Rutin",
+        "description": "Pertahankan jadwal pemupukan berimbang dan pengaturan ketinggian air sawah sesuai fase tumbuh."
+      },
+      {
+        "letter": "B",
+        "title": "Pemantauan Preventif Mingguan",
+        "description": "Lakukan pemindaian ulang secara berkala terutama setelah hujan deras atau perubahan cuaca ekstrem."
+      }
+    ]
+  }
+}

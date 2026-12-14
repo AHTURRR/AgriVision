@@ -16,6 +16,7 @@ class AiDiagnosisResult
     public array $symptoms;
     public array $actions;
     public ?array $heatmapCoords; // Optional
+    public ?array $detections; // Optional multi-box detections from CV
 
     public function __construct(
         string $provider,
@@ -29,7 +30,8 @@ class AiDiagnosisResult
         ?string $treatmentNotes = null,
         array $symptoms = [],
         array $actions = [],
-        ?array $heatmapCoords = null
+        ?array $heatmapCoords = null,
+        ?array $detections = null
     ) {
         $this->provider = $provider;
         $this->modelVersion = $modelVersion;
@@ -43,5 +45,6 @@ class AiDiagnosisResult
         $this->symptoms = $symptoms;
         $this->actions = $actions;
         $this->heatmapCoords = $heatmapCoords;
+        $this->detections = $detections;
     }
 }

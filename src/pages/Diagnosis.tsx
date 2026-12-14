@@ -1,6 +1,6 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { diagnosisApi } from '../services/api';
+import { cropApi, diagnosisApi } from '../services/api';
 import { 
   Upload, 
   X, 
@@ -24,9 +24,25 @@ export const Diagnosis: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [crops, setCrops] = useState<Array<{ id: number; name: string; latin_name?: string; type?: string }>>([]);
+  const [selectedCropId, setSelectedCropId] = useState<number | undefined>(undefined);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    cropApi
+      .getAll()
+      .then((items) => {
+        setCrops(items);
+        if (items.length > 0) {
+          setSelectedCropId(items[0].id);
+        }
+      })
+      .catch(() => {
+        // Silent fallback if crops endpoint is unavailable
+      });
+  }, []);
 
   const handleFile = (file: File) => {
     setError(null);
@@ -95,7 +111,7 @@ export const Diagnosis: React.FC = () => {
     setError(null);
 
     try {
-      const result = await diagnosisApi.upload(selectedFile);
+      const result = await diagnosisApi.upload(selectedFile, undefined, selectedCropId);
       if (result?.id) {
         navigate(`/diagnosis/${result.id}`);
       } else {
@@ -117,19 +133,43 @@ export const Diagnosis: React.FC = () => {
       <div className="text-center space-y-2 max-w-2xl mx-auto">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100/80 text-[#14532D] text-xs font-semibold">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Analisis AI Google Gemini</span>
+          <span>Computer Vision AI — YOLO</span>
         </div>
         <h1 className="text-2xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">
           Diagnosis Penyakit Daun Tanaman
         </h1>
         <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
-          Unggah foto daun yang bergejala penyakit. Kecerdasan buatan akan mendeteksi jenis patogen, tingkat keparahan, serta memberikan rekomendasi penanganan terpercaya.
+          Unggah foto daun yang bergejala penyakit. Model Computer Vision akan melokalisasi bercak, mendeteksi jenis patogen, dan memberikan rekomendasi penanganan awal.
         </p>
       </div>
 
       {/* Main Upload Card */}
       <Card className="overflow-hidden border-2 border-emerald-100 shadow-md">
         <CardBody className="p-6 sm:p-10">
+          {crops.length > 0 && (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-100 bg-[#F0FDF4]/60 px-4 py-3">
+              <div className="text-xs sm:text-sm font-semibold text-[#14532D]">
+                Komoditas Tanaman
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {crops.map((crop) => (
+                  <button
+                    key={crop.id}
+                    type="button"
+                    disabled={isAnalyzing}
+                    onClick={() => setSelectedCropId(crop.id)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      selectedCropId === crop.id
+                        ? 'bg-[#14532D] text-white shadow-xs'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    {crop.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {error && (
             <Alert type="error" onClose={() => setError(null)} className="mb-6">
               {error}
@@ -205,9 +245,9 @@ export const Diagnosis: React.FC = () => {
                     <div className="w-14 h-14 rounded-full bg-[#14532D] text-white flex items-center justify-center mb-3 shadow-lg shadow-emerald-950/40">
                       <Loader2 className="w-7 h-7 animate-spin text-[#DCFCE7]" />
                     </div>
-                    <h3 className="text-lg font-bold mb-1">Menganalisis dengan Google Gemini AI...</h3>
+                    <h3 className="text-lg font-bold mb-1">Menganalisis Citra Daun dengan YOLO...</h3>
                     <p className="text-xs text-emerald-100 max-w-sm">
-                      Sistem sedang memproses tekstur daun, corak bercak, dan mendeteksi patogen terkait. Mohon tunggu sebentar.
+                      Model Computer Vision sedang melokalisasi bercak daun, menghitung tingkat keyakinan, dan menyiapkan saran penanganan.
                     </p>
                   </div>
                 )}

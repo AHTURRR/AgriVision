@@ -55,7 +55,10 @@ class ProcessDiagnosisJob implements ShouldQueue
                 return;
             }
 
-            $imagePath = Storage::path($imageModel->path);
+            $imagePath = Storage::disk('public')->path($imageModel->path);
+            if (!file_exists($imagePath)) {
+                $imagePath = Storage::path($imageModel->path);
+            }
 
             if (!file_exists($imagePath)) {
                 Log::error("Diagnosis {$this->diagnosis->id}: Image file not found at {$imagePath}");
@@ -81,6 +84,8 @@ class ProcessDiagnosisJob implements ShouldQueue
                 'category' => $result->category,
                 'limitations' => $result->limitations,
                 'treatment_notes' => $result->treatmentNotes,
+                'heatmap_coords' => $result->heatmapCoords,
+                'detections' => $result->detections,
                 'processing_time_ms' => $processingTime,
             ]);
 

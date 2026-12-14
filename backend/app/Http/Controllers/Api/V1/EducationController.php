@@ -10,9 +10,18 @@ class EducationController extends Controller
 {
     public function index(Request $request)
     {
-        $modules = EducationModule::where('status', 'published')
-            ->orderBy('published_at', 'desc')
-            ->get();
+        $query = EducationModule::where('status', 'published')
+            ->orderBy('published_at', 'desc');
+
+        if ($request->filled('q')) {
+            $term = mb_strtolower((string) $request->query('q'));
+            $query->where(function ($sub) use ($term) {
+                $sub->whereRaw('LOWER(title) LIKE ?', ["%{$term}%"])
+                    ->orWhereRaw('LOWER(summary) LIKE ?', ["%{$term}%"]);
+            });
+        }
+
+        $modules = $query->get();
 
         return response()->json([
             'success' => true,

@@ -22,7 +22,7 @@ class DiagnosisController extends Controller
     public function index(Request $request)
     {
         $user = $this->getUser($request);
-        $query = $user->diagnoses()->with(['image', 'symptoms', 'actions', 'verifications']);
+        $query = $user->diagnoses()->with(['image', 'crop', 'symptoms', 'actions', 'verifications']);
 
         if ($request->has('status')) {
             $query->where('status', $request->status);
@@ -85,7 +85,7 @@ class DiagnosisController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $diagnosis->load(['image', 'symptoms', 'actions', 'verifications'])
+            'data' => $diagnosis->load(['image', 'crop', 'symptoms', 'actions', 'verifications'])
         ]);
     }
 

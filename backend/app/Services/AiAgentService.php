@@ -1,0 +1,248 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Diagnosis;
+use App\Models\SensorDevice;
+use App\Models\SensorTelemetry;
+use App\Models\User;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+class AiAgentService
+{
+    public function reply(
+        User $user,
+        string $message,
+        ?int $diagnosisId = null,
+        array $history = [],
+        string $tone = 'petani'
+    ): array {
+        $context = $this->buildUserContext($user, $diagnosisId);
+        $provider = (string) config('services.ai_agent.provider', 'local');
+        $apiUrl = (string) config('services.ai_agent.api_url', '');
+        $apiKey = (string) config('services.ai_agent.api_key', '');
+        $model = (string) config('services.ai_agent.model', 'agrivision-agronomy-local');
+        $timeout = (int) config('services.ai_agent.timeout', 30);
+
+        $canUseExternalLlm = ! empty($apiUrl) && ($provider === 'ollama' || ! empty($apiKey));
+
+        if ($canUseExternalLlm) {
+            try {
+                $systemPrompt = $this->buildSystemPrompt($context, $tone);
+                $messages = [['role' => 'system', 'content' => $systemPrompt]];
+
+                foreach (array_slice($history, -8) as $item) {
+                    if (! empty($item['role']) && ! empty($item['content'])) {
+                        $role = in_array($item['role'], ['user', 'assistant'], true) ? $item['role'] : 'user';
+                        $messages[] = ['role' => $role, 'content' => (string) $item['content']];
+                    }
+                }
+
+                $messages[] = ['role' => 'user', 'content' => $message];
+
+                $request = Http::timeout($timeout)->acceptJson();
+                if (! empty($apiKey)) {
+                    $request = $request->withToken($apiKey);
+                }
+
+                $endpoint = rtrim($apiUrl, '/');
+                if (! str_ends_with($endpoint, '/chat/completions')) {
+                    $endpoint .= '/chat/completions';
+                }
+
+                $response = $request->post($endpoint, [
+                    'model' => $model,
+                    'messages' => $messages,
+                    'temperature' => 0.4,
+                ]);
+
+                if ($response->successful()) {
+                    $replyText = data_get($response->json(), 'choices.0.message.content');
+                    if (is_string($replyText) && trim($replyText) !== '') {
+                        return [
+                            'reply' => trim($replyText),
+                            'mode' => 'llm',
+                            'model' => $model,
+                            'context_used' => $this->summarizeContextFlags($context),
+                            'suggestions' => $this->buildSuggestions($context),
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('AI Agent external LLM call failed; falling back to local agronomy engine.', [
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return [
+            'reply' => $this->buildLocalAgronomyResponse($message, $context, $tone),
+            'mode' => 'local_knowledge',
+            'model' => 'agrivision-agronomy-local',
+            'context_used' => $this->summarizeContextFlags($context),
+            'suggestions' => $this->buildSuggestions($context),
+        ];
+    }
+
+    public function suggestions(User $user, ?int $diagnosisId = null): array
+    {
+        $context = $this->buildUserContext($user, $diagnosisId);
+
+        return $this->buildSuggestions($context);
+    }
+
+    protected function buildUserContext(User $user, ?int $diagnosisId = null): array
+    {
+        $farm = $user->farms()->with('blocks')->first();
+
+        $diagnosisQuery = $user->diagnoses()->with(['symptoms', 'actions', 'farmBlock', 'crop']);
+        $diagnosis = $diagnosisId
+            ? (clone $diagnosisQuery)->whereKey($diagnosisId)->first()
+            : $diagnosisQuery->latest()->first();
+
+        $devices = SensorDevice::whereHas('block.farm', fn ($q) => $q->where('user_id', $user->id))
+            ->with('block:id,name')
+            ->get();
+
+        $latestTelemetries = SensorTelemetry::whereHas('farmBlock.farm', fn ($q) => $q->where('user_id', $user->id))
+            ->with('farmBlock:id,name')
+            ->latest('measured_at')
+            ->limit(10)
+            ->get();
+
+        return [
+            'user_name' => $user->name,
+            'farm_name' => $farm?->name ?? $user->farm_name ?? 'Kebun Pengguna',
+            'farm_location' => $farm?->location ?? $user->location ?? '-',
+            'blocks' => $farm?->blocks?->pluck('name')->values()->all() ?? [],
+            'diagnosis' => $diagnosis,
+            'devices' => $devices,
+            'telemetries' => $latestTelemetries,
+        ];
+    }
+
+    protected function summarizeContextFlags(array $context): array
+    {
+        return [
+            'has_diagnosis' => (bool) $context['diagnosis'],
+            'diagnosis_disease' => $context['diagnosis']?->disease_name,
+            'device_count' => $context['devices']->count(),
+            'telemetry_count' => $context['telemetries']->count(),
+        ];
+    }
+
+    protected function buildSystemPrompt(array $context, string $tone): string
+    {
+        $style = $tone === 'agronomis'
+            ? 'Gunakan istilah agronomi teknis yang ringkas, terstruktur, dan berbasis bukti.'
+            : 'Gunakan bahasa Indonesia yang ramah, jelas, dan mudah dipahami petani lapangan.';
+
+        $diag = $context['diagnosis'];
+        $diagText = $diag
+            ? sprintf(
+                'Diagnosis terakhir: status=%s, penyakit=%s (%s), confidence=%s%%, blok=%s.',
+                $diag->status,
+                $diag->disease_name ?? 'Belum teridentifikasi',
+                $diag->latin_name ?? '-',
+                $diag->confidence ?? 0,
+                $diag->farmBlock?->name ?? '-'
+            )
+            : 'Belum ada diagnosis tanaman.';
+
+        $sensorLines = $context['telemetries']->take(5)->map(function ($t) {
+            return sprintf(
+                '%s: %s %s (Blok %s, sumber %s)',
+                $t->sensor_type ?? 'sensor',
+                $t->value ?? '-',
+                $t->unit ?? '',
+                $t->farmBlock?->name ?? '-',
+                $t->source ?? 'legacy'
+            );
+        })->implode('; ');
+
+        return implode("\n", [
+            'Anda adalah AgriVision AI Agent, asisten agronomi cerdas untuk aplikasi AgriVision.',
+            $style,
+            'Jawab hanya berdasarkan konteks kebun pengguna dan prinsip agronomi yang aman. Jangan mengarang angka sensor atau hasil lab.',
+            'Jika gejala berat atau ragu, sarankan konsultasi dengan Petugas Penyuluh Lapangan (PPL).',
+            'Konteks Kebun: ' . $context['farm_name'] . ' (' . $context['farm_location'] . ').',
+            $diagText,
+            'Pembacaan Sensor Terbaru: ' . ($sensorLines ?: 'Belum ada data sensor.'),
+        ]);
+    }
+
+    protected function buildLocalAgronomyResponse(string $message, array $context, string $tone): string
+    {
+        $q = mb_strtolower($message);
+        $diag = $context['diagnosis'];
+        $telemetries = $context['telemetries'];
+        $devices = $context['devices'];
+
+        if (str_contains($q, 'scan') || str_contains($q, 'diagnosis') || str_contains($q, 'penyakit') || str_contains($q, 'hasil')) {
+            if (! $diag) {
+                return "Saat ini belum ada data hasil analisis AI pada akun Anda.\n\nLangkah yang bisa dilakukan:\n1. Buka menu **Analisis AI > Scan Daun**.\n2. Ambil foto 1 lembar daun yang menunjukkan bercak atau perubahan warna secara fokus dan terang.\n3. Setelah hasil keluar, tanyakan kembali kepada saya untuk penjelasan gejala dan panduan jurnal terkait.";
+            }
+
+            $disease = $diag->disease_name ?: 'Belum teridentifikasi';
+            $conf = $diag->confidence ? round((float) $diag->confidence) . '%' : 'belum tersedia';
+            $actions = $diag->actions->pluck('description')->filter()->take(3)->values()->all();
+            $actionText = ! empty($actions)
+                ? "\n\n**Langkah Penanganan yang Disarankan:**\n- " . implode("\n- ", $actions)
+                : "\n\n**Langkah Awal:** Pisahkan/pangkas daun yang terinfeksi berat, jaga sirkulasi udara antar tajuk, dan pantau kelembaban daun melalui sensor IoT.";
+
+            return "Berdasarkan hasil analisis AI terbaru Anda (**{$disease}**, tingkat keyakinan **{$conf}**, status: `{$diag->status}`):\n\n- **Blok Lahan:** " . ($diag->farmBlock?->name ?? 'Belum ditentukan')
+                . "\n- **Catatan Model:** " . ($diag->limitations ?: 'Gunakan hasil ini sebagai skrining awal dan verifikasi kondisi fisik di lapangan.')
+                . $actionText
+                . "\n\nAnda juga dapat membuka tab **Edukasi & Jurnal** untuk membaca referensi ilmiah yang relevan dengan kondisi ini.";
+        }
+
+        if (str_contains($q, 'sensor') || str_contains($q, 'iot') || str_contains($q, 'kelembaban') || str_contains($q, 'suhu') || str_contains($q, 'lapangan')) {
+            if ($telemetries->isEmpty()) {
+                $deviceCount = $devices->count();
+                return "Belum ada pembacaan telemetri IoT yang masuk untuk kebun **{$context['farm_name']}** (terdaftar {$deviceCount} perangkat).\n\nPastikan perangkat IoT aktif di menu **Kondisi Lapangan** atau **Pengaturan > Perangkat IoT**, atau unggah data CSV/JSON untuk melihat grafik tren lingkungan.";
+            }
+
+            $lines = $telemetries->take(5)->map(function ($t) {
+                $block = $t->farmBlock?->name ?? '-';
+                $src = $t->source === 'device' ? 'IoT Langsung' : ($t->source ?? 'import');
+                return "- **{$t->sensor_type}** (Blok {$block}): **{$t->value} {$t->unit}** [{$src}]";
+            })->implode("\n");
+
+            return "Berikut ringkasan pembacaan kondisi lapangan terbaru untuk **{$context['farm_name']}**:\n\n{$lines}\n\n**Interpretasi Agronomi:**\n- Kelembaban daun atau udara yang tinggi (>80%) dalam waktu lama meningkatkan risiko infeksi jamur/bakteri.\n- Pastikan drainase dan jarak tanam mendukung pengeringan embun pagi lebih cepat.";
+        }
+
+        if (str_contains($q, 'jurnal') || str_contains($q, 'edukasi') || str_contains($q, 'riset') || str_contains($q, 'referensi')) {
+            $topic = $diag?->disease_name ? "terkait **{$diag->disease_name}**" : 'seputar pengendalian penyakit tanaman dan manajemen kelembaban mikro';
+            return "Saya merekomendasikan Anda membuka halaman **Edukasi & Jurnal**. Di sana tersedia ringkasan jurnal {$topic}, lengkap dengan abstrak temuan, dosis/tindakan berbasis riset, dan studi kasus lapangan.\n\nJika ingin, sebutkan nama penyakit atau gejala yang Anda lihat agar saya bantu merangkum poin penanganannya.";
+        }
+
+        $greeting = $tone === 'agronomis'
+            ? "Halo, saya Asisten Agronomi AgriVision (Mode Pengetahuan Lokal)."
+            : "Halo {$context['user_name']}, saya Asisten AI AgriVision.";
+
+        return "{$greeting}\n\nSaya dapat membantu Anda untuk:\n1. **Menjelaskan hasil Analisis AI** (gejala, tingkat keyakinan, dan tindakan awal).\n2. **Membaca kondisi lapangan IoT** (kelembaban daun, suhu, kelembaban udara, dan risiko penyakit).\n3. **Menghubungkan dengan Jurnal Edukasi** yang relevan dengan kondisi kebun Anda.\n\nSilakan ketik pertanyaan spesifik atau pilih salah satu tombol saran di bawah.";
+    }
+
+    protected function buildSuggestions(array $context): array
+    {
+        $suggestions = [];
+        if ($context['diagnosis']) {
+            $disease = $context['diagnosis']->disease_name ?: 'scan terakhir';
+            $suggestions[] = "Jelaskan hasil analisis {$disease} dan langkah penanganannya";
+            $suggestions[] = "Jurnal apa yang relevan dengan {$disease}?";
+        } else {
+            $suggestions[] = 'Bagaimana cara mengambil foto daun agar analisis AI akurat?';
+        }
+
+        if ($context['telemetries']->isNotEmpty()) {
+            $suggestions[] = 'Evaluasi kondisi sensor IoT lapangan terbaru saya';
+        } else {
+            $suggestions[] = 'Bagaimana cara menghubungkan perangkat IoT ke blok kebun?';
+        }
+
+        $suggestions[] = 'Tips mencegah penyebaran bercak daun saat musim hujan';
+
+        return array_slice($suggestions, 0, 4);
+    }
+}
