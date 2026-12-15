@@ -28,6 +28,11 @@ class Diagnosis extends Model
         return $this->belongsTo(Crop::class);
     }
 
+    public function farmBlock(): BelongsTo
+    {
+        return $this->belongsTo(FarmBlock::class, 'farm_block_id');
+    }
+
     public function image(): HasOne
     {
         return $this->hasOne(DiagnosisImage::class);

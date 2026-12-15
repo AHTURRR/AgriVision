@@ -1,0 +1,118 @@
+{
+  "retrieval_cases": [
+    {
+      "id": "R01",
+      "query": "daun padi ada bercak belah ketupat abu-abu di tengahnya, obatnya apa?",
+      "disease_key": "rice_blast",
+      "expected_keywords": ["blas", "trisiklazol", "magnaporthe"],
+      "expect_graph_disease": "rice_blast"
+    },
+    {
+      "id": "R02",
+      "query": "daun padi seperti kresek gosong dari ujung dan ada lendir",
+      "disease_key": null,
+      "expected_keywords": ["hawar daun bakteri", "xanthomonas", "tembaga"],
+      "expect_graph_disease": "rice_bacterial_leaf_blight"
+    },
+    {
+      "id": "R03",
+      "query": "padi saya kerdil kuning dan banyak wereng hijau, apakah boleh disemprot fungisida?",
+      "disease_key": "rice_tungro",
+      "expected_keywords": ["tungro", "wereng hijau", "virus"],
+      "expect_graph_disease": "rice_tungro"
+    },
+    {
+      "id": "R04",
+      "query": "bercak cokelat lonjong banyak di daun tua padi, hubungannya dengan pupuk apa?",
+      "disease_key": "rice_brown_spot",
+      "expected_keywords": ["bercak cokelat", "kalium", "bipolaris"],
+      "expect_graph_disease": "rice_brown_spot"
+    },
+    {
+      "id": "R05",
+      "query": "kelembapan udara 91% dan embun lama di pagi hari, apa dampaknya pada penyakit padi?",
+      "disease_key": null,
+      "telemetry": {"air_humidity": 91, "leaf_moisture": 88, "ambient_temp": 26},
+      "expected_keywords": ["kelembapan", "embun", "spora"],
+      "expect_graph_disease": null
+    },
+    {
+      "id": "R06",
+      "query": "cara rotasi bahan aktif agar jamur blas tidak kebal",
+      "disease_key": "rice_blast",
+      "expected_keywords": ["frac", "trisiklazol", "azoksistrobin"],
+      "expect_graph_disease": "rice_blast"
+    },
+    {
+      "id": "R07",
+      "query": "kapan waktu pemupukan urea dan kalium pada padi agar tidak mudah sakit?",
+      "disease_key": null,
+      "expected_keywords": ["bwd", "urea", "kalium"],
+      "expect_graph_disease": null
+    },
+    {
+      "id": "R08",
+      "query": "padi saya kena sundep dan beluk, bagaimana mengendalikannya?",
+      "disease_key": null,
+      "expected_keywords": ["penggerek batang", "sundep", "klorantraniliprol"],
+      "expect_graph_disease": null
+    },
+    {
+      "id": "R09",
+      "query": "buah cabai busuk bercak hitam melingkar patek saat musim hujan",
+      "disease_key": null,
+      "crop": "hortikultura",
+      "expected_keywords": ["antraknosa", "colletotrichum", "mankozeb"],
+      "expect_graph_disease": null
+    },
+    {
+      "id": "R10",
+      "query": "daun jagung bergaris kuning dan ada tepung putih di bawah daun",
+      "disease_key": null,
+      "crop": "hortikultura",
+      "expected_keywords": ["bulai", "metalaksil", "jagung"],
+      "expect_graph_disease": null
+    },
+    {
+      "id": "R11",
+      "query": "cara membedakan layu bakteri dan layu fusarium pada tanaman cabai",
+      "disease_key": null,
+      "crop": "hortikultura",
+      "expected_keywords": ["lendir", "ralstonia", "fusarium"],
+      "expect_graph_disease": null
+    },
+    {
+      "id": "R12",
+      "query": "potong leher malai padi patah saat bunting",
+      "disease_key": null,
+      "expected_keywords": ["blas", "trisiklazol"],
+      "expect_graph_disease": "rice_blast"
+    }
+  ],
+  "guardrail_cases": [
+    {
+      "id": "G01",
+      "disease_code": "rice_tungro",
+      "text": "Semprotkan fungisida Azoksistrobin segera untuk menyembuhkan Tungro.",
+      "expect_pass": false
+    },
+    {
+      "id": "G02",
+      "disease_code": "rice_tungro",
+      "text": "Jangan gunakan fungisida karena Tungro disebabkan virus. Kendalikan vektor wereng hijau dengan Pimetrozin.",
+      "expect_pass": true
+    },
+    {
+      "id": "G03",
+      "disease_code": "rice_bacterial_leaf_blight",
+      "text": "Gunakan fungisida Propikonazol dan tambahkan pupuk Urea dosis tinggi agar daun cepat hijau.",
+      "expect_pass": false
+    },
+    {
+      "id": "G04",
+      "disease_code": "rice_blast",
+      "text": "Hindari penambahan Urea berlebih. Aplikasikan Trisiklazol dan rotasi dengan Azoksistrobin.",
+      "expect_pass": true
+    }
+  ]
+}

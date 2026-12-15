@@ -11,6 +11,7 @@ from PIL import Image
 from pydantic import BaseModel
 from ultralytics import YOLO
 
+from graph_rag import validate_agronomic_output
 from rag_engine import OLLAMA_BASE_URL, OLLAMA_MODEL, rag_engine
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -40,7 +41,14 @@ app.add_middleware(
 class RagQueryRequest(BaseModel):
     query: str
     disease_key: Optional[str] = None
+    crop: Optional[str] = None
+    telemetry: Optional[Dict[str, Any]] = None
     top_k: int = 3
+
+
+class GuardrailRequest(BaseModel):
+    text: str
+    disease_code: Optional[str] = None
 
 
 def load_knowledge_base() -> Dict[str, Any]:
@@ -175,7 +183,10 @@ def health() -> Dict[str, Any]:
         "model_version": MODEL_VERSION,
         "conf_threshold": CONF_THRESHOLD,
         "classes": list(DISEASE_KB.keys()),
+        "rag_engine_version": "v2-sota-local",
+        "rag_parent_chunks": len(rag_engine.parents),
         "rag_chunks": len(rag_engine.chunks),
+        "graph_stats": rag_engine.graph.stats(),
         "ollama_url": OLLAMA_BASE_URL,
         "ollama_reachable": ollama_ok,
         "ollama_model": OLLAMA_MODEL,
@@ -185,16 +196,31 @@ def health() -> Dict[str, Any]:
 
 @app.post("/rag/query")
 def query_rag(payload: RagQueryRequest) -> Dict[str, Any]:
-    docs = rag_engine.retrieve(
+    rich = rag_engine.retrieve_rich(
         query=payload.query,
         disease_key=payload.disease_key,
+        crop=payload.crop,
+        telemetry=payload.telemetry,
         top_k=max(1, min(6, payload.top_k)),
     )
     return {
         "success": True,
-        "count": len(docs),
-        "documents": docs,
+        "count": len(rich["documents"]),
+        "documents": rich["documents"],
+        "expanded_query": rich["expanded_query"],
+        "crag_retried": rich["crag_retried"],
+        "graph": rich["graph"],
+        "citations": rich["citations"],
     }
+
+
+@app.post("/rag/guardrail")
+def check_guardrail(payload: GuardrailRequest) -> Dict[str, Any]:
+    result = validate_agronomic_output(
+        text=payload.text,
+        disease_code=payload.disease_code,
+    )
+    return {"success": True, **result}
 
 
 @app.post("/predict")
@@ -344,9 +370,16 @@ async def predict(
         "block_name": block_name,
     }
 
-    # Retrieve relevant agronomy documents via local Hybrid RAG
+    # Retrieve relevant agronomy documents + GraphRAG facts via SOTA RAG v2
     rag_query = f"{primary_key} {kb.get('disease_name', '')} keparahan {severity} kelembapan pengendalian"
-    rag_docs = rag_engine.retrieve(query=rag_query, disease_key=primary_key, top_k=3)
+    rag_rich = rag_engine.retrieve_rich(
+        query=rag_query,
+        disease_key=primary_key,
+        crop="padi",
+        telemetry=telemetry,
+        top_k=3,
+    )
+    rag_docs = rag_rich["documents"]
 
     # Attempt local Ollama synthesis; fall back to dynamic severity+telemetry builder if Ollama is offline
     llm_result = rag_engine.synthesize_with_ollama(
@@ -358,6 +391,7 @@ async def predict(
         telemetry=telemetry,
         rag_docs=rag_docs,
         kb_fallback=kb,
+        graph_context=rag_rich["graph"],
     )
 
     if llm_result:

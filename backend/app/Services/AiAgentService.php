@@ -19,7 +19,11 @@ class AiAgentService
         string $tone = 'petani'
     ): array {
         $context = $this->buildUserContext($user, $diagnosisId);
-        $context['rag_docs'] = $this->retrieveAgronomyRag($message, $context['diagnosis']?->disease_name);
+        $ragBundle = $this->retrieveAgronomyRag($message, $context['diagnosis']?->disease_name, $context['telemetries']->first());
+        $context['rag_docs'] = $ragBundle['documents'] ?? [];
+        $context['graph_facts'] = $ragBundle['graph']['facts'] ?? [];
+        $context['graph_warnings'] = $ragBundle['graph']['warnings'] ?? [];
+        $context['detected_diseases'] = $ragBundle['graph']['detected_diseases'] ?? [];
         $provider = (string) config('services.ai_agent.provider', 'local');
         $apiUrl = (string) config('services.ai_agent.api_url', '');
         $apiKey = (string) config('services.ai_agent.api_key', '');
@@ -56,13 +60,16 @@ class AiAgentService
                     'model' => $model,
                     'messages' => $messages,
                     'temperature' => 0.4,
+                    'max_tokens' => 650,
                 ]);
 
                 if ($response->successful()) {
                     $replyText = data_get($response->json(), 'choices.0.message.content');
                     if (is_string($replyText) && trim($replyText) !== '') {
+                        $primaryCode = $context['detected_diseases'][0] ?? null;
+                        $safeReply = $this->applyAgronomyGuardrail(trim($replyText), $primaryCode);
                         return [
-                            'reply' => trim($replyText),
+                            'reply' => $safeReply,
                             'mode' => 'llm',
                             'model' => $model,
                             'context_used' => $this->summarizeContextFlags($context),
@@ -99,16 +106,22 @@ class AiAgentService
 
         $diagnosisQuery = $user->diagnoses()->with(['symptoms', 'actions', 'farmBlock', 'crop']);
         $diagnosis = $diagnosisId
-            ? (clone $diagnosisQuery)->whereKey($diagnosisId)->first()
-            : $diagnosisQuery->latest()->first();
+            ? ((clone $diagnosisQuery)->whereKey($diagnosisId)->first()
+                ?? Diagnosis::with(['symptoms', 'actions', 'farmBlock', 'crop'])
+                    ->whereKey($diagnosisId)
+                    ->first())
+            : ($diagnosisQuery->latest()->first()
+                ?? Diagnosis::with(['symptoms', 'actions', 'farmBlock', 'crop'])
+                    ->latest()
+                    ->first());
 
         $devices = SensorDevice::whereHas('block.farm', fn ($q) => $q->where('user_id', $user->id))
             ->with('block:id,name')
             ->get();
 
-        $latestTelemetries = SensorTelemetry::whereHas('farmBlock.farm', fn ($q) => $q->where('user_id', $user->id))
-            ->with('farmBlock:id,name')
-            ->latest('measured_at')
+        $latestTelemetries = SensorTelemetry::whereHas('block.farm', fn ($q) => $q->where('user_id', $user->id))
+            ->with('block:id,name')
+            ->latest('timestamp')
             ->limit(10)
             ->get();
 
@@ -140,67 +153,124 @@ class AiAgentService
             : 'Gunakan bahasa Indonesia yang ramah, jelas, dan mudah dipahami petani lapangan.';
 
         $diag = $context['diagnosis'];
+        $diagConfidencePct = $diag && $diag->confidence_score !== null
+            ? round((float) $diag->confidence_score * 100, 1)
+            : 0;
         $diagText = $diag
             ? sprintf(
                 'Diagnosis terakhir: status=%s, penyakit=%s (%s), confidence=%s%%, blok=%s.',
                 $diag->status,
                 $diag->disease_name ?? 'Belum teridentifikasi',
                 $diag->latin_name ?? '-',
-                $diag->confidence ?? 0,
+                $diagConfidencePct,
                 $diag->farmBlock?->name ?? '-'
             )
             : 'Belum ada diagnosis tanaman.';
 
         $sensorLines = $context['telemetries']->take(5)->map(function ($t) {
+            $blockName = $t->block?->name ?? '-';
+            if (! empty($t->sensor_type) && $t->value !== null) {
+                return sprintf(
+                    '%s: %s %s (Blok %s, sumber %s)',
+                    $t->sensor_type,
+                    $t->value,
+                    $t->unit ?? '',
+                    $blockName,
+                    $t->source ?? 'device'
+                );
+            }
             return sprintf(
-                '%s: %s %s (Blok %s, sumber %s)',
-                $t->sensor_type ?? 'sensor',
-                $t->value ?? '-',
-                $t->unit ?? '',
-                $t->farmBlock?->name ?? '-',
-                $t->source ?? 'legacy'
+                'Kelembapan daun=%s%%, Suhu=%s°C, RH=%s%% (Blok %s)',
+                $t->leaf_moisture ?? '-',
+                $t->ambient_temp ?? '-',
+                $t->air_humidity ?? '-',
+                $blockName
             );
         })->implode('; ');
 
         $ragLines = '';
         if (! empty($context['rag_docs'])) {
             $snippets = array_map(
-                fn ($d) => '[' . ($d['title'] ?? 'Referensi') . '] ' . mb_substr((string) ($d['text'] ?? ''), 0, 500),
+                fn ($d) => '[' . ($d['title'] ?? 'Referensi') . ' | ' . ($d['source'] ?? 'SOP') . '] ' . mb_substr((string) ($d['text'] ?? ''), 0, 550),
                 array_slice($context['rag_docs'], 0, 3)
             );
             $ragLines = "Referensi Pustaka Agronomi (RAG):\n" . implode("\n---\n", $snippets);
         }
 
+        $graphLines = '';
+        $graphItems = array_merge($context['graph_warnings'] ?? [], array_slice($context['graph_facts'] ?? [], 0, 5));
+        if (! empty($graphItems)) {
+            $graphLines = "Fakta & Larangan Klinis (GraphRAG):\n- " . implode("\n- ", $graphItems);
+        }
+
         return implode("\n", array_filter([
-            'Anda adalah AgriVision AI Agent, asisten agronomi cerdas untuk aplikasi AgriVision.',
+            'Anda adalah AgriVision AI Agent, asisten agronomi cerdas untuk petani dan agronomis di Indonesia.',
             $style,
-            'Jawab hanya berdasarkan konteks kebun pengguna, referensi RAG yang diberikan, dan prinsip agronomi yang aman. Jangan mengarang angka sensor atau dosis kimia.',
-            'Jika gejala berat atau ragu, sarankan konsultasi dengan Petugas Penyuluh Lapangan (PPL).',
+            'Utamakan konteks kebun pengguna, Fakta GraphRAG, dan Referensi Pustaka RAG di bawah ini jika relevan, lalu sertakan sumber singkatnya. Jika pertanyaan pengguna bersifat umum (misal budidaya, pupuk, hama, atau tanaman lain di luar data kebun), tetap jawab secara lengkap, praktis, dan membantu berdasarkan ilmu agronomi yang benar.',
+            'ATURAN KESELAMATAN: Jangan pernah mengarang angka sensor kebun jika data sensor belum tersedia, dan wajib patuhi seluruh LARANGAN KLINIS pada GraphRAG (misal jangan sarankan fungisida untuk virus Tungro atau bakteri BLB).',
+            'Jika gejala berat atau meragukan, sarankan verifikasi dengan Petugas Penyuluh Lapangan (PPL).',
             'Konteks Kebun: ' . $context['farm_name'] . ' (' . $context['farm_location'] . ').',
             $diagText,
-            'Pembacaan Sensor Terbaru: ' . ($sensorLines ?: 'Belum ada data sensor.'),
+            'Pembacaan Sensor Terbaru: ' . ($sensorLines ?: 'Belum ada data sensor IoT.'),
+            $graphLines,
             $ragLines,
         ]));
     }
 
-    protected function retrieveAgronomyRag(string $query, ?string $diseaseName = null): array
+    protected function retrieveAgronomyRag(string $query, ?string $diseaseName = null, $latestTelemetry = null): array
     {
         $predictUrl = (string) config('ai.yolo_cv.url', 'http://127.0.0.1:8001/predict');
         $ragUrl = preg_replace('#/predict$#', '/rag/query', rtrim($predictUrl, '/'));
 
+        $telemetryPayload = null;
+        if ($latestTelemetry) {
+            $telemetryPayload = [
+                'leaf_moisture' => $latestTelemetry->leaf_moisture,
+                'ambient_temp' => $latestTelemetry->ambient_temp,
+                'air_humidity' => $latestTelemetry->air_humidity,
+            ];
+        }
+
         try {
-            $resp = Http::timeout(4)->acceptJson()->post($ragUrl, [
+            $resp = Http::timeout(6)->acceptJson()->post($ragUrl, [
                 'query' => trim($query . ' ' . ($diseaseName ?? '')),
+                'telemetry' => $telemetryPayload,
                 'top_k' => 3,
             ]);
             if ($resp->successful()) {
-                return (array) data_get($resp->json(), 'documents', []);
+                return (array) $resp->json();
             }
         } catch (\Throwable $e) {
             Log::debug('Local RAG query skipped: ' . $e->getMessage());
         }
 
-        return [];
+        return ['documents' => [], 'graph' => ['facts' => [], 'warnings' => [], 'detected_diseases' => []]];
+    }
+
+    protected function applyAgronomyGuardrail(string $replyText, ?string $diseaseCode = null): string
+    {
+        if (! $diseaseCode) {
+            return $replyText;
+        }
+        $predictUrl = (string) config('ai.yolo_cv.url', 'http://127.0.0.1:8001/predict');
+        $guardUrl = preg_replace('#/predict$#', '/rag/guardrail', rtrim($predictUrl, '/'));
+
+        try {
+            $resp = Http::timeout(3)->acceptJson()->post($guardUrl, [
+                'text' => $replyText,
+                'disease_code' => $diseaseCode,
+            ]);
+            if ($resp->successful()) {
+                $sanitized = data_get($resp->json(), 'sanitized_text');
+                if (is_string($sanitized) && trim($sanitized) !== '') {
+                    return trim($sanitized);
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::debug('Agronomy guardrail check skipped: ' . $e->getMessage());
+        }
+
+        return $replyText;
     }
 
     protected function buildLocalAgronomyResponse(string $message, array $context, string $tone): string
@@ -216,7 +286,7 @@ class AiAgentService
             }
 
             $disease = $diag->disease_name ?: 'Belum teridentifikasi';
-            $conf = $diag->confidence ? round((float) $diag->confidence) . '%' : 'belum tersedia';
+            $conf = $diag->confidence_score !== null ? round((float) $diag->confidence_score * 100) . '%' : 'belum tersedia';
             $actions = $diag->actions->pluck('description')->filter()->take(3)->values()->all();
             $actionText = ! empty($actions)
                 ? "\n\n**Langkah Penanganan yang Disarankan:**\n- " . implode("\n- ", $actions)
@@ -235,9 +305,12 @@ class AiAgentService
             }
 
             $lines = $telemetries->take(5)->map(function ($t) {
-                $block = $t->farmBlock?->name ?? '-';
+                $block = $t->block?->name ?? '-';
                 $src = $t->source === 'device' ? 'IoT Langsung' : ($t->source ?? 'import');
-                return "- **{$t->sensor_type}** (Blok {$block}): **{$t->value} {$t->unit}** [{$src}]";
+                if (! empty($t->sensor_type) && $t->value !== null) {
+                    return "- **{$t->sensor_type}** (Blok {$block}): **{$t->value} {$t->unit}** [{$src}]";
+                }
+                return "- **Iklim Mikro** (Blok {$block}): Kelembapan daun **{$t->leaf_moisture}%**, Suhu **{$t->ambient_temp}°C**, RH **{$t->air_humidity}%**";
             })->implode("\n");
 
             return "Berikut ringkasan pembacaan kondisi lapangan terbaru untuk **{$context['farm_name']}**:\n\n{$lines}\n\n**Interpretasi Agronomi:**\n- Kelembaban daun atau udara yang tinggi (>80%) dalam waktu lama meningkatkan risiko infeksi jamur/bakteri.\n- Pastikan drainase dan jarak tanam mendukung pengeringan embun pagi lebih cepat.";

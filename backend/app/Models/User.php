@@ -36,4 +36,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Diagnosis::class);
     }
+
+    public function farms(): HasMany
+    {
+        return $this->hasMany(Farm::class);
+    }
 }
