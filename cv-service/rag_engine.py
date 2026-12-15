@@ -25,14 +25,16 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from graph_rag import AgronomyKnowledgeGraph, validate_agronomic_output
+from qdrant_store import LocalQdrantStore
 
 BASE_DIR = Path(__file__).resolve().parent
 KB_DIR = BASE_DIR / "knowledge_base"
 EMBED_CACHE_PATH = BASE_DIR / ".rag_embed_cache.json"
+DEFAULT_DIAGNOSES_IMG_DIR = BASE_DIR.parent / "backend" / "storage" / "app" / "public" / "diagnoses_images"
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
-OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
+OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "bge-m3")
 OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "90"))
 RRF_K = int(os.getenv("RAG_RRF_K", "60"))
 CRAG_MIN_SCORE = float(os.getenv("RAG_CRAG_MIN_SCORE", "0.18"))
@@ -156,15 +158,19 @@ class LocalHybridRAG:
     def __init__(self, kb_dir: Path = KB_DIR) -> None:
         self.kb_dir = kb_dir
         self.graph = AgronomyKnowledgeGraph()
+        self.qdrant = LocalQdrantStore()
+        self.active_embed_model: str = OLLAMA_EMBED_MODEL
         self.parents: Dict[str, ParentChunk] = {}
         self.chunks: List[ChildChunk] = []  # kept as .chunks for backward compatibility
         self._doc_freq: Counter[str] = Counter()
         self._avg_dl: float = 1.0
         self._embed_cache: Dict[str, List[float]] = self._load_embed_cache()
         self._embeddings_ready: bool = False
+        self._qdrant_synced: bool = False
         self._cross_encoder: Any = None
         self._load_optional_cross_encoder()
         self.reload()
+        self.qdrant.index_visual_directory(DEFAULT_DIAGNOSES_IMG_DIR)
 
     def _load_embed_cache(self) -> Dict[str, List[float]]:
         if EMBED_CACHE_PATH.exists():
@@ -277,12 +283,19 @@ class LocalHybridRAG:
             pass
         return False, []
 
+    def _resolve_embed_model(self, models: List[str]) -> Optional[str]:
+        for preferred in (OLLAMA_EMBED_MODEL, "bge-m3", "nomic-embed-text"):
+            for m in models:
+                if preferred in m:
+                    return preferred
+        return None
+
     def _embed_text(self, text: str) -> Optional[List[float]]:
         try:
             resp = requests.post(
                 f"{OLLAMA_BASE_URL}/api/embeddings",
-                json={"model": OLLAMA_EMBED_MODEL, "prompt": text[:1000]},
-                timeout=8,
+                json={"model": self.active_embed_model, "prompt": text[:1000]},
+                timeout=12,
             )
             if resp.status_code == 200:
                 vec = resp.json().get("embedding")
@@ -293,16 +306,22 @@ class LocalHybridRAG:
         return None
 
     def _ensure_embeddings(self) -> bool:
-        if self._embeddings_ready:
+        if self._embeddings_ready and (self._qdrant_synced or not self.qdrant.enabled):
             return True
         ok, models = self.is_ollama_reachable()
-        if not ok or not any(OLLAMA_EMBED_MODEL in m for m in models):
+        if not ok:
             return False
+        chosen = self._resolve_embed_model(models)
+        if not chosen:
+            return False
+        if chosen != self.active_embed_model:
+            self.active_embed_model = chosen
+            self._embed_cache = {}
 
         updated = False
         for ch in self.chunks:
             if ch.embedding is None:
-                c_hash = hashlib.md5(ch.text.encode("utf-8")).hexdigest()
+                c_hash = hashlib.md5(f"{self.active_embed_model}:{ch.text}".encode("utf-8")).hexdigest()
                 vec = self._embed_cache.get(c_hash)
                 if vec is None:
                     vec = self._embed_text(ch.text)
@@ -314,6 +333,23 @@ class LocalHybridRAG:
         if updated:
             self._save_embed_cache()
         self._embeddings_ready = True
+
+        if self.qdrant.enabled and not self._qdrant_synced and self.chunks and self.chunks[0].embedding:
+            dim = len(self.chunks[0].embedding)
+            payloads = [
+                {
+                    "child_id": c.child_id,
+                    "parent_id": c.parent_id,
+                    "crop": c.crop,
+                    "disease_codes": c.disease_codes,
+                    "title": c.title,
+                    "source": c.source,
+                    "embedding": c.embedding,
+                }
+                for c in self.chunks
+            ]
+            if self.qdrant.upsert_text_chunks(payloads, dim=dim) > 0:
+                self._qdrant_synced = True
         return True
 
     def _bm25_score(self, query_tokens: List[str], chunk: ChildChunk) -> float:
@@ -401,12 +437,21 @@ class LocalHybridRAG:
 
         vec_pos: Dict[str, int] = {}
         if q_vec is not None:
-            vec_ranked = sorted(
-                ((c, _cosine_similarity(q_vec, c.embedding or [])) for c in candidates),
-                key=lambda x: x[1],
-                reverse=True,
-            )
-            vec_pos = {c.child_id: rank + 1 for rank, (c, sc) in enumerate(vec_ranked) if sc > 0.15}
+            if self.qdrant.enabled and self._qdrant_synced:
+                q_hits = self.qdrant.search_text(
+                    query_vec=q_vec,
+                    crop=crop,
+                    disease_key=disease_key,
+                    limit=max(12, top_k * 4),
+                )
+                vec_pos = {cid: rank + 1 for rank, (cid, sc) in enumerate(q_hits) if sc > 0.15}
+            else:
+                vec_ranked = sorted(
+                    ((c, _cosine_similarity(q_vec, c.embedding or [])) for c in candidates),
+                    key=lambda x: x[1],
+                    reverse=True,
+                )
+                vec_pos = {c.child_id: rank + 1 for rank, (c, sc) in enumerate(vec_ranked) if sc > 0.15}
 
         # Reciprocal Rank Fusion (RRF) on child chunks -> aggregate to ParentChunks
         parent_scores: Dict[str, float] = {}

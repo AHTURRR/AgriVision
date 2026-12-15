@@ -183,7 +183,11 @@ def health() -> Dict[str, Any]:
         "model_version": MODEL_VERSION,
         "conf_threshold": CONF_THRESHOLD,
         "classes": list(DISEASE_KB.keys()),
-        "rag_engine_version": "v2-sota-local",
+        "rag_engine_version": "v2-sota-qdrant-bge-m3",
+        "rag_embed_model": rag_engine.active_embed_model,
+        "qdrant_enabled": rag_engine.qdrant.enabled,
+        "qdrant_text_vectors": rag_engine.qdrant.text_count(),
+        "qdrant_visual_vectors": rag_engine.qdrant.visual_count(),
         "rag_parent_chunks": len(rag_engine.parents),
         "rag_chunks": len(rag_engine.chunks),
         "graph_stats": rag_engine.graph.stats(),
@@ -449,4 +453,5 @@ async def predict(
         "detections": detections,
         "severity": severity,
         "rag_sources": [d["source"] for d in rag_docs],
+        "similar_visual_cases": rag_engine.qdrant.search_similar_images(pil_image, limit=3),
     }
