@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from ultralytics import YOLO
 
 from graph_rag import validate_agronomic_output
+from leaf_gatekeeper import leaf_gatekeeper
 from rag_engine import OLLAMA_BASE_URL, OLLAMA_MODEL, rag_engine
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -274,6 +275,7 @@ def health() -> Dict[str, Any]:
         "rag_parent_chunks": len(rag_engine.parents),
         "rag_chunks": len(rag_engine.chunks),
         "graph_stats": rag_engine.graph.stats(),
+        "gatekeeper": leaf_gatekeeper.status(),
         "ollama_url": OLLAMA_BASE_URL,
         "ollama_reachable": ollama_ok,
         "ollama_model": OLLAMA_MODEL,
@@ -370,6 +372,15 @@ def active_learning_stats() -> Dict[str, Any]:
     }
 
 
+@app.post("/gatekeeper/check")
+async def check_leaf_gatekeeper(image: UploadFile = File(...)) -> Dict[str, Any]:
+    content = await image.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="File gambar kosong.")
+    pil_image = Image.open(io.BytesIO(content)).convert("RGB")
+    return {"success": True, **leaf_gatekeeper.check(pil_image)}
+
+
 @app.post("/predict")
 async def predict(
     image: UploadFile = File(...),
@@ -423,6 +434,40 @@ async def predict(
             ],
             "heatmap_coords": None,
             "detections": [],
+        }
+
+    gate = leaf_gatekeeper.check(pil_image)
+    if not gate["is_rice_leaf"]:
+        return {
+            "provider": "gatekeeper_ood",
+            "model_version": f"{MODEL_VERSION}+clip-gatekeeper",
+            "status": "low_confidence",
+            "confidence_score": 0.0,
+            "disease_name": gate["title"],
+            "latin_name": None,
+            "category": "Objek di Luar Cakupan",
+            "limitations": gate["reason"],
+            "treatment_notes": (
+                "Sistem mendeteksi foto yang diunggah bukan helai daun padi. "
+                "Arahkan kamera 15-25 cm tepat ke helai daun padi dengan pencahayaan alami agar diagnosis akurat."
+            ),
+            "symptoms": [
+                {
+                    "number": 1,
+                    "title": gate["title"],
+                    "description": gate["reason"],
+                }
+            ],
+            "actions": [
+                {
+                    "letter": "A",
+                    "title": "Foto Ulang Khusus Daun Padi",
+                    "description": "Pastikan objek utama di tengah frame adalah helai daun padi (bukan wajah, ruangan, benda mati, atau daun tanaman lain).",
+                }
+            ],
+            "heatmap_coords": None,
+            "detections": [],
+            "gatekeeper": gate,
         }
 
     model = get_model()
@@ -564,6 +609,7 @@ async def predict(
         "detections": detections,
         "severity": severity,
         "tta_used": tta_used,
+        "gatekeeper": gate,
         "rag_sources": [d["source"] for d in rag_docs],
         "similar_visual_cases": similar_cases[:3],
         "visual_consensus": visual_consensus,
