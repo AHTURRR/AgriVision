@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Services\AiAgentService;
 use Illuminate\Http\Request;
 
@@ -10,6 +11,16 @@ class AiAgentController extends Controller
 {
     public function __construct(protected AiAgentService $agentService)
     {
+    }
+
+    protected function resolveUser(Request $request): User
+    {
+        return $request->user('sanctum')
+            ?? $request->user()
+            ?? User::firstOrCreate(
+                ['email' => 'demo@agrivision.test'],
+                ['name' => 'Demo Farmer', 'password' => bcrypt('password')]
+            );
     }
 
     public function chat(Request $request)
@@ -24,7 +35,7 @@ class AiAgentController extends Controller
         ]);
 
         $result = $this->agentService->reply(
-            user: $request->user(),
+            user: $this->resolveUser($request),
             message: $validated['message'],
             diagnosisId: $validated['diagnosis_id'] ?? null,
             history: $validated['history'] ?? [],
@@ -48,7 +59,7 @@ class AiAgentController extends Controller
             'history.*.content' => 'required_with:history|string|max:2000',
         ]);
 
-        $user = $request->user();
+        $user = $this->resolveUser($request);
 
         return response()->stream(function () use ($user, $validated) {
             if (ob_get_level() > 0) {
@@ -83,7 +94,7 @@ class AiAgentController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $this->agentService->suggestions($request->user(), $diagnosisId),
+            'data' => $this->agentService->suggestions($this->resolveUser($request), $diagnosisId),
         ]);
     }
 }

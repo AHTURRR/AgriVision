@@ -99,12 +99,17 @@ export const AiAgentDrawer: React.FC<Props> = ({
         history: nextMessages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
       };
       let streamedText = '';
-      const finalMeta = await agentApi.chatStream(streamPayload, (delta) => {
-        streamedText += delta;
-        setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, content: streamedText } : m))
-        );
-      });
+      let finalMeta: Awaited<ReturnType<typeof agentApi.chatStream>> = null;
+      try {
+        finalMeta = await agentApi.chatStream(streamPayload, (delta) => {
+          streamedText += delta;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, content: streamedText } : m))
+          );
+        });
+      } catch {
+        // Fall back to standard JSON endpoint if SSE stream fails
+      }
 
       if (finalMeta) {
         setMessages((prev) =>

@@ -41,12 +41,12 @@ Route::prefix('v1')->group(function () {
 
         // Dashboard
         Route::get('/dashboard', [DashboardController::class, 'summary']);
-
-        // AI Agent / LLM Assistant
-        Route::post('/agent/chat', [AiAgentController::class, 'chat'])->middleware('throttle:30,1');
-        Route::post('/agent/chat/stream', [AiAgentController::class, 'chatStream'])->middleware('throttle:30,1');
-        Route::get('/agent/suggestions', [AiAgentController::class, 'suggestions']);
     });
+
+    // AI Agent / LLM Assistant (supports authenticated user + demo fallback for public diagnosis pages)
+    Route::post('/agent/chat', [AiAgentController::class, 'chat'])->middleware('throttle:30,1');
+    Route::post('/agent/chat/stream', [AiAgentController::class, 'chatStream'])->middleware('throttle:30,1');
+    Route::get('/agent/suggestions', [AiAgentController::class, 'suggestions']);
 
     // IoT Device Telemetry Ingest (device token auth)
     Route::post('/telemetry/ingest', [TelemetryController::class, 'ingest'])->middleware('throttle:120,1');
