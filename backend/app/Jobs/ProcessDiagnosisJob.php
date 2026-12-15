@@ -69,8 +69,23 @@ class ProcessDiagnosisJob implements ShouldQueue
             // Create UploadedFile instance for the interface
             $file = new UploadedFile($imagePath, $imageModel->original_name);
             
+            $context = ['crop_id' => $this->diagnosis->crop_id];
+            if ($this->diagnosis->farm_block_id) {
+                $latestTelemetry = \App\Models\SensorTelemetry::where('farm_block_id', $this->diagnosis->farm_block_id)
+                    ->latest('measured_at')
+                    ->first();
+                if ($latestTelemetry) {
+                    $context['leaf_moisture'] = $latestTelemetry->leaf_moisture;
+                    $context['ambient_temp'] = $latestTelemetry->ambient_temp;
+                    $context['air_humidity'] = $latestTelemetry->air_humidity;
+                }
+                if ($this->diagnosis->farmBlock) {
+                    $context['block_name'] = $this->diagnosis->farmBlock->name;
+                }
+            }
+
             $startTime = microtime(true);
-            $result = $aiService->analyze($file, ['crop_id' => $this->diagnosis->crop_id]);
+            $result = $aiService->analyze($file, $context);
             $processingTime = round((microtime(true) - $startTime) * 1000);
 
             // Update diagnosis with result

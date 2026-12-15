@@ -19,6 +19,7 @@ class AiAgentService
         string $tone = 'petani'
     ): array {
         $context = $this->buildUserContext($user, $diagnosisId);
+        $context['rag_docs'] = $this->retrieveAgronomyRag($message, $context['diagnosis']?->disease_name);
         $provider = (string) config('services.ai_agent.provider', 'local');
         $apiUrl = (string) config('services.ai_agent.api_url', '');
         $apiKey = (string) config('services.ai_agent.api_key', '');
@@ -161,15 +162,45 @@ class AiAgentService
             );
         })->implode('; ');
 
-        return implode("\n", [
+        $ragLines = '';
+        if (! empty($context['rag_docs'])) {
+            $snippets = array_map(
+                fn ($d) => '[' . ($d['title'] ?? 'Referensi') . '] ' . mb_substr((string) ($d['text'] ?? ''), 0, 500),
+                array_slice($context['rag_docs'], 0, 3)
+            );
+            $ragLines = "Referensi Pustaka Agronomi (RAG):\n" . implode("\n---\n", $snippets);
+        }
+
+        return implode("\n", array_filter([
             'Anda adalah AgriVision AI Agent, asisten agronomi cerdas untuk aplikasi AgriVision.',
             $style,
-            'Jawab hanya berdasarkan konteks kebun pengguna dan prinsip agronomi yang aman. Jangan mengarang angka sensor atau hasil lab.',
+            'Jawab hanya berdasarkan konteks kebun pengguna, referensi RAG yang diberikan, dan prinsip agronomi yang aman. Jangan mengarang angka sensor atau dosis kimia.',
             'Jika gejala berat atau ragu, sarankan konsultasi dengan Petugas Penyuluh Lapangan (PPL).',
             'Konteks Kebun: ' . $context['farm_name'] . ' (' . $context['farm_location'] . ').',
             $diagText,
             'Pembacaan Sensor Terbaru: ' . ($sensorLines ?: 'Belum ada data sensor.'),
-        ]);
+            $ragLines,
+        ]));
+    }
+
+    protected function retrieveAgronomyRag(string $query, ?string $diseaseName = null): array
+    {
+        $predictUrl = (string) config('ai.yolo_cv.url', 'http://127.0.0.1:8001/predict');
+        $ragUrl = preg_replace('#/predict$#', '/rag/query', rtrim($predictUrl, '/'));
+
+        try {
+            $resp = Http::timeout(4)->acceptJson()->post($ragUrl, [
+                'query' => trim($query . ' ' . ($diseaseName ?? '')),
+                'top_k' => 3,
+            ]);
+            if ($resp->successful()) {
+                return (array) data_get($resp->json(), 'documents', []);
+            }
+        } catch (\Throwable $e) {
+            Log::debug('Local RAG query skipped: ' . $e->getMessage());
+        }
+
+        return [];
     }
 
     protected function buildLocalAgronomyResponse(string $message, array $context, string $tone): string

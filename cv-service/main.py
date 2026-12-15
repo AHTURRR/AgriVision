@@ -4,25 +4,29 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
+from pydantic import BaseModel
 from ultralytics import YOLO
+
+from rag_engine import OLLAMA_BASE_URL, OLLAMA_MODEL, rag_engine
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_WEIGHTS_PT = BASE_DIR / "weights" / "best.pt"
 DEFAULT_WEIGHTS_ONNX = BASE_DIR / "weights" / "best.onnx"
 KB_PATH = BASE_DIR / "disease_kb.json"
 
-CONF_THRESHOLD = float(os.getenv("YOLO_CONF_THRESHOLD", "0.35"))
+CONF_THRESHOLD = float(os.getenv("YOLO_CONF_THRESHOLD", "0.20"))
 IOU_THRESHOLD = float(os.getenv("YOLO_IOU_THRESHOLD", "0.45"))
 MODEL_VERSION = os.getenv("YOLO_MODEL_VERSION", "yolo11s-padi-v1.0.0")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 app = FastAPI(
-    title="AgriVision Computer Vision Service",
-    description="YOLO-based plant leaf disease detection microservice for AgriVision.",
-    version="1.0.0",
+    title="AgriVision Computer Vision & Local RAG Service",
+    description="YOLO11 leaf disease detection + Local Hybrid RAG + Ollama LLM microservice.",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -31,6 +35,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class RagQueryRequest(BaseModel):
+    query: str
+    disease_key: Optional[str] = None
+    top_k: int = 3
 
 
 def load_knowledge_base() -> Dict[str, Any]:
@@ -74,9 +84,90 @@ def get_model() -> YOLO:
     return MODEL
 
 
+def check_image_quality(pil_image: Image.Image) -> Dict[str, Any]:
+    """Fast <20ms brightness & sharpness quality gate using NumPy."""
+    gray = np.asarray(pil_image.convert("L").resize((256, 256)), dtype=np.float32)
+    mean_brightness = float(np.mean(gray))
+    # Approximate Laplacian variance via second-order finite differences
+    lap = (
+        gray[:-2, 1:-1]
+        + gray[2:, 1:-1]
+        + gray[1:-1, :-2]
+        + gray[1:-1, 2:]
+        - 4.0 * gray[1:-1, 1:-1]
+    )
+    sharpness = float(np.var(lap))
+    return {
+        "brightness": round(mean_brightness, 1),
+        "sharpness": round(sharpness, 1),
+        "too_dark": mean_brightness < 35.0,
+        "too_bright": mean_brightness > 235.0,
+        "too_blurry": sharpness < 18.0,
+    }
+
+
+def classify_severity(lesion_count: int, area_pct: float, class_key: str) -> str:
+    if class_key == "rice_healthy":
+        return "sehat"
+    if lesion_count >= 10 or area_pct >= 25.0:
+        return "berat"
+    if lesion_count >= 4 or area_pct >= 10.0:
+        return "sedang"
+    return "ringan"
+
+
+def build_dynamic_fallback(
+    kb: Dict[str, Any],
+    primary_key: str,
+    confidence: float,
+    lesion_count: int,
+    area_pct: float,
+    severity: str,
+    telemetry: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Dynamic severity- and telemetry-aware fallback when Ollama is offline."""
+    disease_name = kb.get("disease_name", primary_key)
+    base_notes = kb.get("treatment_notes", "")
+
+    severity_prefix = {
+        "sehat": "Helai daun terlihat sehat tanpa bercak signifikan.",
+        "ringan": f"Terdeteksi {lesion_count} area gejala (perkiraan {area_pct}% luas daun, kategori ringan).",
+        "sedang": f"Terdeteksi {lesion_count} area gejala (perkiraan {area_pct}% luas daun, kategori sedang).",
+        "berat": f"Terdeteksi {lesion_count} area gejala (perkiraan {area_pct}% luas daun, kategori berat).",
+    }.get(severity, "")
+
+    climate_note = ""
+    leaf_moisture = telemetry.get("leaf_moisture")
+    air_humidity = telemetry.get("air_humidity")
+    if (leaf_moisture is not None and leaf_moisture >= 80) or (
+        air_humidity is not None and air_humidity >= 85
+    ):
+        climate_note = (
+            " Kondisi kebun saat ini cukup lembap sehingga risiko penyebaran spora meningkat; "
+            "hindari penyiraman dari atas tajuk pada sore hari."
+        )
+    elif telemetry.get("ambient_temp") is not None and telemetry["ambient_temp"] >= 32:
+        climate_note = " Suhu kebun terpantau cukup panas; pastikan kecukupan air akar dan periksa gejala layu."
+
+    notes = f"{severity_prefix} {base_notes}{climate_note}".strip()
+    return {
+        "disease_name": disease_name,
+        "latin_name": kb.get("latin_name"),
+        "category": kb.get("category", "Deteksi Computer Vision"),
+        "treatment_notes": notes,
+        "limitations": kb.get(
+            "limitations",
+            "Hasil merupakan indikasi awal dari foto daun dan perlu kroscek langsung di kebun.",
+        ),
+        "symptoms": kb.get("symptoms", []),
+        "actions": kb.get("actions", []),
+    }
+
+
 @app.get("/health")
 def health() -> Dict[str, Any]:
     model_loaded = MODEL is not None or resolve_model_path() is not None
+    ollama_ok, ollama_models = rag_engine.is_ollama_reachable()
     return {
         "status": "ok" if model_loaded else "waiting_for_weights",
         "model_loaded": model_loaded,
@@ -84,6 +175,25 @@ def health() -> Dict[str, Any]:
         "model_version": MODEL_VERSION,
         "conf_threshold": CONF_THRESHOLD,
         "classes": list(DISEASE_KB.keys()),
+        "rag_chunks": len(rag_engine.chunks),
+        "ollama_url": OLLAMA_BASE_URL,
+        "ollama_reachable": ollama_ok,
+        "ollama_model": OLLAMA_MODEL,
+        "ollama_models": ollama_models,
+    }
+
+
+@app.post("/rag/query")
+def query_rag(payload: RagQueryRequest) -> Dict[str, Any]:
+    docs = rag_engine.retrieve(
+        query=payload.query,
+        disease_key=payload.disease_key,
+        top_k=max(1, min(6, payload.top_k)),
+    )
+    return {
+        "success": True,
+        "count": len(docs),
+        "documents": docs,
     }
 
 
@@ -91,6 +201,10 @@ def health() -> Dict[str, Any]:
 async def predict(
     image: UploadFile = File(...),
     crop_id: Optional[str] = Form(None),
+    leaf_moisture: Optional[float] = Form(None),
+    ambient_temp: Optional[float] = Form(None),
+    air_humidity: Optional[float] = Form(None),
+    block_name: Optional[str] = Form(None),
 ) -> Dict[str, Any]:
     content = await image.read()
     if not content:
@@ -102,6 +216,41 @@ async def predict(
         pil_image = Image.open(io.BytesIO(content)).convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"File gambar tidak valid: {exc}")
+
+    quality = check_image_quality(pil_image)
+    if quality["too_dark"] or quality["too_blurry"]:
+        reason = (
+            "Foto terlalu gelap untuk mengenali bercak daun."
+            if quality["too_dark"]
+            else "Foto terlalu buram/goyang untuk membaca tekstur bercak daun."
+        )
+        return {
+            "provider": "yolo_cv",
+            "model_version": MODEL_VERSION,
+            "status": "low_confidence",
+            "confidence_score": 0.0,
+            "disease_name": "Kualitas Foto Kurang Jelas",
+            "latin_name": None,
+            "category": "Perlu Foto Ulang",
+            "limitations": f"{reason} (kecerahan={quality['brightness']}, ketajaman={quality['sharpness']}).",
+            "treatment_notes": "Ambil ulang foto daun di tempat terang alami tanpa bayangan tangan dan tahan tangkai daun agar fokus tajam.",
+            "symptoms": [
+                {
+                    "number": 1,
+                    "title": "Foto Terlalu Gelap" if quality["too_dark"] else "Foto Buram / Goyang",
+                    "description": reason,
+                }
+            ],
+            "actions": [
+                {
+                    "letter": "A",
+                    "title": "Foto Ulang Lebih Terang & Fokus",
+                    "description": "Posisikan kamera 15-25 cm dari daun sakit dengan cahaya matahari merata.",
+                }
+            ],
+            "heatmap_coords": None,
+            "detections": [],
+        }
 
     width, height = pil_image.size
     model = get_model()
@@ -129,22 +278,22 @@ async def predict(
             "category": "Perlu Foto Ulang",
             "limitations": (
                 "Model Computer Vision tidak mendeteksi helai daun padi atau gejala penyakit "
-                "dengan tingkat keyakinan yang memadai (>= "
+                "dengan tingkat keyakinan memadai (>= "
                 f"{int(CONF_THRESHOLD * 100)}%)."
             ),
-            "treatment_notes": "Ambil ulang foto lebih dekat, pastikan cahaya cukup dan helai daun berada di tengah frame.",
+            "treatment_notes": "Ambil ulang foto lebih dekat (15-25 cm), pastikan cahaya cukup dan helai daun berada di tengah frame.",
             "symptoms": [
                 {
                     "number": 1,
                     "title": "Objek Daun Kurang Jelas",
-                    "description": "Jarak kamera terlalu jauh, buram, atau pencahayaan kurang memadai.",
+                    "description": "Jarak kamera terlalu jauh, buram, atau jenis tanaman berada di luar cakupan model padi saat ini.",
                 }
             ],
             "actions": [
                 {
                     "letter": "A",
                     "title": "Foto Ulang Lebih Dekat",
-                    "description": "Arahkan kamera 15-25 cm dari permukaan daun yang bergejala dengan pencahayaan alami yang cukup.",
+                    "description": "Arahkan kamera 15-25 cm dari permukaan daun yang bergejala dengan pencahayaan alami.",
                 }
             ],
             "heatmap_coords": None,
@@ -152,6 +301,7 @@ async def predict(
         }
 
     detections: List[Dict[str, Any]] = []
+    total_box_area_ratio = 0.0
     for box in boxes:
         cls_id = int(box.cls[0].item())
         conf = float(box.conf[0].item())
@@ -163,6 +313,7 @@ async def predict(
         top_pct = max(0.0, min(100.0, (y1 / height) * 100.0))
         width_pct = max(0.0, min(100.0 - left_pct, ((x2 - x1) / width) * 100.0))
         height_pct = max(0.0, min(100.0 - top_pct, ((y2 - y1) / height) * 100.0))
+        total_box_area_ratio += (width_pct / 100.0) * (height_pct / 100.0)
 
         label_text = kb_entry.get("disease_name", class_key)
         detections.append(
@@ -182,6 +333,49 @@ async def predict(
     primary = detections[0]
     primary_key = primary["class_name"]
     kb = DISEASE_KB.get(primary_key, {})
+    lesion_count = len(detections)
+    affected_area_pct = round(min(100.0, total_box_area_ratio * 100.0), 1)
+    severity = classify_severity(lesion_count, affected_area_pct, primary_key)
+
+    telemetry = {
+        "leaf_moisture": leaf_moisture,
+        "ambient_temp": ambient_temp,
+        "air_humidity": air_humidity,
+        "block_name": block_name,
+    }
+
+    # Retrieve relevant agronomy documents via local Hybrid RAG
+    rag_query = f"{primary_key} {kb.get('disease_name', '')} keparahan {severity} kelembapan pengendalian"
+    rag_docs = rag_engine.retrieve(query=rag_query, disease_key=primary_key, top_k=3)
+
+    # Attempt local Ollama synthesis; fall back to dynamic severity+telemetry builder if Ollama is offline
+    llm_result = rag_engine.synthesize_with_ollama(
+        class_key=primary_key,
+        confidence=primary["confidence"],
+        lesion_count=lesion_count,
+        affected_area_pct=affected_area_pct,
+        severity=severity,
+        telemetry=telemetry,
+        rag_docs=rag_docs,
+        kb_fallback=kb,
+    )
+
+    if llm_result:
+        final_content = llm_result
+        provider_label = "yolo_cv+ollama_rag"
+        version_label = f"{MODEL_VERSION}+{llm_result.get('_llm_model', OLLAMA_MODEL)}"
+    else:
+        final_content = build_dynamic_fallback(
+            kb=kb,
+            primary_key=primary_key,
+            confidence=primary["confidence"],
+            lesion_count=lesion_count,
+            area_pct=affected_area_pct,
+            severity=severity,
+            telemetry=telemetry,
+        )
+        provider_label = "yolo_cv+rag"
+        version_label = MODEL_VERSION
 
     other_classes = sorted(
         {
@@ -190,25 +384,27 @@ async def predict(
             if d["class_name"] != primary_key
         }
     )
-    limitations = kb.get(
+    limitations = final_content.get(
         "limitations",
         "Hasil didasarkan pada deteksi visual permukaan daun oleh model YOLO.",
     )
     if other_classes:
         limitations += f" Catatan: terdeteksi pula indikasi sekunder ({', '.join(other_classes)})."
 
+    status_value = "completed" if primary["confidence"] >= 0.35 else "low_confidence"
+
     return {
-        "provider": "yolo_cv",
-        "model_version": MODEL_VERSION,
-        "status": "completed",
+        "provider": provider_label,
+        "model_version": version_label,
+        "status": status_value,
         "confidence_score": primary["confidence"],
-        "disease_name": kb.get("disease_name", primary_key),
-        "latin_name": kb.get("latin_name"),
-        "category": kb.get("category", "Deteksi Computer Vision"),
+        "disease_name": final_content.get("disease_name", kb.get("disease_name", primary_key)),
+        "latin_name": final_content.get("latin_name", kb.get("latin_name")),
+        "category": final_content.get("category", kb.get("category", "Deteksi Computer Vision")),
         "limitations": limitations,
-        "treatment_notes": kb.get("treatment_notes"),
-        "symptoms": kb.get("symptoms", []),
-        "actions": kb.get("actions", []),
+        "treatment_notes": final_content.get("treatment_notes"),
+        "symptoms": final_content.get("symptoms", kb.get("symptoms", [])),
+        "actions": final_content.get("actions", kb.get("actions", [])),
         "heatmap_coords": {
             "top": primary["top"],
             "left": primary["left"],
@@ -217,4 +413,6 @@ async def predict(
             "label": primary["label"],
         },
         "detections": detections,
+        "severity": severity,
+        "rag_sources": [d["source"] for d in rag_docs],
     }

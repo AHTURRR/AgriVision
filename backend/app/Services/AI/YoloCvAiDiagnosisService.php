@@ -29,6 +29,11 @@ class YoloCvAiDiagnosisService implements AiDiagnosisServiceInterface
             if (!empty($context['crop_id'])) {
                 $payload['crop_id'] = (string) $context['crop_id'];
             }
+            foreach (['leaf_moisture', 'ambient_temp', 'air_humidity', 'block_name'] as $ctxKey) {
+                if (isset($context[$ctxKey]) && $context[$ctxKey] !== '') {
+                    $payload[$ctxKey] = (string) $context[$ctxKey];
+                }
+            }
 
             $response = Http::timeout($this->timeout)
                 ->attach(
