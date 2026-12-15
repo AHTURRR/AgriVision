@@ -79,40 +79,81 @@ export const AiAgentDrawer: React.FC<Props> = ({
     if (!textOverride) setInput('');
     setIsSending(true);
 
+    const assistantId = `a-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+        mode: 'llm',
+      },
+    ]);
+
     try {
-      const res = await agentApi.chat({
+      const streamPayload = {
         message: text,
         diagnosis_id: diagnosisId,
         preferred_tone: agentTone,
         history: nextMessages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+      };
+      let streamedText = '';
+      const finalMeta = await agentApi.chatStream(streamPayload, (delta) => {
+        streamedText += delta;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, content: streamedText } : m))
+        );
       });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          content: res.reply,
-          timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-          mode: res.mode,
-          model: res.model,
-        },
-      ]);
-      if (res.suggestions?.length > 0) {
-        setSuggestions(res.suggestions);
+
+      if (finalMeta) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: finalMeta.reply || streamedText,
+                  mode: finalMeta.mode === 'llm_cloud' ? 'llm' : finalMeta.mode,
+                  model: finalMeta.model,
+                }
+              : m
+          )
+        );
+        if (finalMeta.suggestions?.length > 0) {
+          setSuggestions(finalMeta.suggestions);
+        }
+      } else if (!streamedText) {
+        const res = await agentApi.chat(streamPayload);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: res.reply,
+                  mode: res.mode === 'llm_cloud' ? 'llm' : res.mode,
+                  model: res.model,
+                }
+              : m
+          )
+        );
+        if (res.suggestions?.length > 0) {
+          setSuggestions(res.suggestions);
+        }
       }
     } catch (err: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          content:
-            err?.response?.data?.message ||
-            'Tidak dapat terhubung ke backend AI Agent. Pastikan Anda sudah login dan server Laravel aktif.',
-          timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-          mode: 'local_knowledge',
-        },
-      ]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content:
+                  err?.response?.data?.message ||
+                  'Tidak dapat terhubung ke backend AI Agent. Pastikan Anda sudah login dan server Laravel aktif.',
+                mode: 'local_knowledge',
+              }
+            : m
+        )
+      );
     } finally {
       setIsSending(false);
     }

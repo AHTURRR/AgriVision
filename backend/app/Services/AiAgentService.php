@@ -24,40 +24,19 @@ class AiAgentService
         $context['graph_facts'] = $ragBundle['graph']['facts'] ?? [];
         $context['graph_warnings'] = $ragBundle['graph']['warnings'] ?? [];
         $context['detected_diseases'] = $ragBundle['graph']['detected_diseases'] ?? [];
-        $provider = (string) config('services.ai_agent.provider', 'local');
-        $apiUrl = (string) config('services.ai_agent.api_url', '');
-        $apiKey = (string) config('services.ai_agent.api_key', '');
-        $model = (string) config('services.ai_agent.model', 'agrivision-agronomy-local');
-        $timeout = (int) config('services.ai_agent.timeout', 30);
 
-        $canUseExternalLlm = ! empty($apiUrl) && ($provider === 'ollama' || ! empty($apiKey));
+        $messages = $this->buildChatMessages($context, $message, $history, $tone);
+        $primaryCode = $context['detected_diseases'][0] ?? null;
 
-        if ($canUseExternalLlm) {
+        foreach ($this->resolveLlmCandidates() as $cand) {
             try {
-                $systemPrompt = $this->buildSystemPrompt($context, $tone);
-                $messages = [['role' => 'system', 'content' => $systemPrompt]];
-
-                foreach (array_slice($history, -8) as $item) {
-                    if (! empty($item['role']) && ! empty($item['content'])) {
-                        $role = in_array($item['role'], ['user', 'assistant'], true) ? $item['role'] : 'user';
-                        $messages[] = ['role' => $role, 'content' => (string) $item['content']];
-                    }
+                $request = Http::timeout($cand['timeout'])->acceptJson();
+                if (! empty($cand['api_key'])) {
+                    $request = $request->withToken($cand['api_key']);
                 }
 
-                $messages[] = ['role' => 'user', 'content' => $message];
-
-                $request = Http::timeout($timeout)->acceptJson();
-                if (! empty($apiKey)) {
-                    $request = $request->withToken($apiKey);
-                }
-
-                $endpoint = rtrim($apiUrl, '/');
-                if (! str_ends_with($endpoint, '/chat/completions')) {
-                    $endpoint .= '/chat/completions';
-                }
-
-                $response = $request->post($endpoint, [
-                    'model' => $model,
+                $response = $request->post($cand['endpoint'], [
+                    'model' => $cand['model'],
                     'messages' => $messages,
                     'temperature' => 0.4,
                     'max_tokens' => 650,
@@ -66,19 +45,20 @@ class AiAgentService
                 if ($response->successful()) {
                     $replyText = data_get($response->json(), 'choices.0.message.content');
                     if (is_string($replyText) && trim($replyText) !== '') {
-                        $primaryCode = $context['detected_diseases'][0] ?? null;
                         $safeReply = $this->applyAgronomyGuardrail(trim($replyText), $primaryCode);
                         return [
                             'reply' => $safeReply,
-                            'mode' => 'llm',
-                            'model' => $model,
+                            'mode' => $cand['mode'],
+                            'model' => $cand['model'],
                             'context_used' => $this->summarizeContextFlags($context),
                             'suggestions' => $this->buildSuggestions($context),
                         ];
                     }
                 }
             } catch (\Throwable $e) {
-                Log::warning('AI Agent external LLM call failed; falling back to local agronomy engine.', [
+                Log::warning('AI Agent LLM candidate failed; trying next fallback.', [
+                    'provider' => $cand['mode'],
+                    'model' => $cand['model'],
                     'error' => $e->getMessage(),
                 ]);
             }
@@ -91,6 +71,178 @@ class AiAgentService
             'context_used' => $this->summarizeContextFlags($context),
             'suggestions' => $this->buildSuggestions($context),
         ];
+    }
+
+    /**
+     * Streams LLM tokens via callback($eventName, $payload) using SSE-compatible OpenAI streaming.
+     * Tries fast cloud provider first (if configured), then falls back seamlessly to local Ollama.
+     */
+    public function streamReply(
+        User $user,
+        string $message,
+        ?int $diagnosisId,
+        array $history,
+        string $tone,
+        callable $emit
+    ): void {
+        $context = $this->buildUserContext($user, $diagnosisId);
+        $ragBundle = $this->retrieveAgronomyRag($message, $context['diagnosis']?->disease_name, $context['telemetries']->first());
+        $context['rag_docs'] = $ragBundle['documents'] ?? [];
+        $context['graph_facts'] = $ragBundle['graph']['facts'] ?? [];
+        $context['graph_warnings'] = $ragBundle['graph']['warnings'] ?? [];
+        $context['detected_diseases'] = $ragBundle['graph']['detected_diseases'] ?? [];
+
+        $messages = $this->buildChatMessages($context, $message, $history, $tone);
+        $primaryCode = $context['detected_diseases'][0] ?? null;
+
+        foreach ($this->resolveLlmCandidates() as $cand) {
+            $fullText = '';
+            $buffer = '';
+            $streamOk = false;
+
+            $ch = curl_init($cand['endpoint']);
+            if ($ch === false) {
+                continue;
+            }
+
+            $headers = [
+                'Content-Type: application/json',
+                'Accept: text/event-stream',
+            ];
+            if (! empty($cand['api_key'])) {
+                $headers[] = 'Authorization: Bearer ' . $cand['api_key'];
+            }
+
+            $body = json_encode([
+                'model' => $cand['model'],
+                'messages' => $messages,
+                'temperature' => 0.4,
+                'max_tokens' => 650,
+                'stream' => true,
+            ]);
+
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_RETURNTRANSFER => false,
+                CURLOPT_TIMEOUT => $cand['timeout'],
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_WRITEFUNCTION => function ($curl, $chunk) use (&$buffer, &$fullText, &$streamOk, $emit) {
+                    $buffer .= $chunk;
+                    while (($pos = strpos($buffer, "\n")) !== false) {
+                        $line = trim(substr($buffer, 0, $pos));
+                        $buffer = substr($buffer, $pos + 1);
+                        if (! str_starts_with($line, 'data:')) {
+                            continue;
+                        }
+                        $dataStr = trim(substr($line, 5));
+                        if ($dataStr === '' || $dataStr === '[DONE]') {
+                            continue;
+                        }
+                        $json = json_decode($dataStr, true);
+                        $delta = data_get($json, 'choices.0.delta.content');
+                        if (is_string($delta) && $delta !== '') {
+                            $streamOk = true;
+                            $fullText .= $delta;
+                            $emit('delta', ['delta' => $delta]);
+                        }
+                    }
+                    return strlen($chunk);
+                },
+            ]);
+
+            curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+
+            if ($streamOk && $httpCode >= 200 && $httpCode < 300 && trim($fullText) !== '') {
+                $safeReply = $this->applyAgronomyGuardrail(trim($fullText), $primaryCode);
+                if ($safeReply !== trim($fullText)) {
+                    $extra = substr($safeReply, strlen(trim($fullText)));
+                    if ($extra !== '') {
+                        $emit('delta', ['delta' => $extra]);
+                    }
+                }
+                $emit('done', [
+                    'reply' => $safeReply,
+                    'mode' => $cand['mode'],
+                    'model' => $cand['model'],
+                    'context_used' => $this->summarizeContextFlags($context),
+                    'suggestions' => $this->buildSuggestions($context),
+                ]);
+                return;
+            }
+        }
+
+        $fallback = $this->buildLocalAgronomyResponse($message, $context, $tone);
+        $emit('delta', ['delta' => $fallback]);
+        $emit('done', [
+            'reply' => $fallback,
+            'mode' => 'local_knowledge',
+            'model' => 'agrivision-agronomy-local',
+            'context_used' => $this->summarizeContextFlags($context),
+            'suggestions' => $this->buildSuggestions($context),
+        ]);
+    }
+
+    protected function buildChatMessages(array $context, string $message, array $history, string $tone): array
+    {
+        $systemPrompt = $this->buildSystemPrompt($context, $tone);
+        $messages = [['role' => 'system', 'content' => $systemPrompt]];
+
+        foreach (array_slice($history, -8) as $item) {
+            if (! empty($item['role']) && ! empty($item['content'])) {
+                $role = in_array($item['role'], ['user', 'assistant'], true) ? $item['role'] : 'user';
+                $messages[] = ['role' => $role, 'content' => (string) $item['content']];
+            }
+        }
+        $messages[] = ['role' => 'user', 'content' => $message];
+        return $messages;
+    }
+
+    protected function resolveLlmCandidates(): array
+    {
+        $candidates = [];
+
+        // 1. Fast Cloud Hybrid Candidate (optional: Groq / Gemini / OpenAI-compatible when online)
+        $cloudUrl = (string) config('services.ai_agent.cloud_api_url', '');
+        $cloudKey = (string) config('services.ai_agent.cloud_api_key', '');
+        $cloudModel = (string) config('services.ai_agent.cloud_model', '');
+        if ($cloudUrl !== '' && $cloudKey !== '' && $cloudModel !== '') {
+            $ep = rtrim($cloudUrl, '/');
+            if (! str_ends_with($ep, '/chat/completions')) {
+                $ep .= '/chat/completions';
+            }
+            $candidates[] = [
+                'mode' => 'llm_cloud',
+                'endpoint' => $ep,
+                'api_key' => $cloudKey,
+                'model' => $cloudModel,
+                'timeout' => (int) config('services.ai_agent.cloud_timeout', 15),
+            ];
+        }
+
+        // 2. Primary Local Ollama Candidate (always works 100% offline)
+        $provider = (string) config('services.ai_agent.provider', 'local');
+        $apiUrl = (string) config('services.ai_agent.api_url', '');
+        $apiKey = (string) config('services.ai_agent.api_key', '');
+        $model = (string) config('services.ai_agent.model', 'agrivision-agronomy-local');
+        if ($apiUrl !== '' && ($provider === 'ollama' || $apiKey !== '')) {
+            $ep = rtrim($apiUrl, '/');
+            if (! str_ends_with($ep, '/chat/completions')) {
+                $ep .= '/chat/completions';
+            }
+            $candidates[] = [
+                'mode' => 'llm',
+                'endpoint' => $ep,
+                'api_key' => $apiKey,
+                'model' => $model,
+                'timeout' => (int) config('services.ai_agent.timeout', 120),
+            ];
+        }
+
+        return $candidates;
     }
 
     public function suggestions(User $user, ?int $diagnosisId = null): array

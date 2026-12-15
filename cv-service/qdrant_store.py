@@ -225,6 +225,48 @@ class LocalQdrantStore:
         except Exception:
             return 0
 
+    def upsert_verified_visual_case(
+        self,
+        pil_image: Image.Image,
+        *,
+        diagnosis_id: Optional[int],
+        disease_code: str,
+        disease_name: str,
+        filename: str = "verified_case.jpg",
+        notes: str = "",
+    ) -> bool:
+        if not self.enabled:
+            return False
+        try:
+            if not self.client.collection_exists(VISUAL_COLLECTION):
+                self.client.create_collection(
+                    collection_name=VISUAL_COLLECTION,
+                    vectors_config=VectorParams(size=VISUAL_DIM, distance=Distance.COSINE),
+                )
+            vec = compute_leaf_visual_vector(pil_image)
+            key = f"verified:{diagnosis_id}:{disease_code}:{filename}"
+            pid = int(hashlib.md5(key.encode("utf-8")).hexdigest()[:12], 16)
+            self.client.upsert(
+                collection_name=VISUAL_COLLECTION,
+                points=[
+                    PointStruct(
+                        id=pid,
+                        vector=vec,
+                        payload={
+                            "filename": filename,
+                            "verified": True,
+                            "diagnosis_id": diagnosis_id,
+                            "disease_code": disease_code,
+                            "disease_name": disease_name,
+                            "notes": notes[:300],
+                        },
+                    )
+                ],
+            )
+            return True
+        except Exception:
+            return False
+
     def search_similar_images(self, pil_image: Image.Image, limit: int = 3) -> List[Dict[str, Any]]:
         if not self.enabled or not self.client.collection_exists(VISUAL_COLLECTION):
             return []
@@ -239,12 +281,40 @@ class LocalQdrantStore:
                 {
                     "filename": h.payload.get("filename"),
                     "similarity": round(float(h.score), 4),
+                    "verified": bool(h.payload.get("verified", False)),
+                    "disease_code": h.payload.get("disease_code"),
+                    "disease_name": h.payload.get("disease_name"),
+                    "diagnosis_id": h.payload.get("diagnosis_id"),
                 }
                 for h in hits
                 if h.payload
             ]
         except Exception:
             return []
+
+    @staticmethod
+    def visual_knn_consensus(similar_cases: List[Dict[str, Any]], min_similarity: float = 0.90) -> Optional[Dict[str, Any]]:
+        verified_hits = [
+            c for c in similar_cases
+            if c.get("verified") and c.get("disease_code") and float(c.get("similarity", 0.0)) >= min_similarity
+        ]
+        if not verified_hits:
+            return None
+        scores: Dict[str, float] = {}
+        names: Dict[str, str] = {}
+        counts: Dict[str, int] = {}
+        for h in verified_hits:
+            code = str(h["disease_code"])
+            scores[code] = scores.get(code, 0.0) + float(h["similarity"])
+            names[code] = str(h.get("disease_name") or code)
+            counts[code] = counts.get(code, 0) + 1
+        best_code = max(scores, key=lambda k: scores[k])
+        return {
+            "disease_code": best_code,
+            "disease_name": names[best_code],
+            "avg_similarity": round(scores[best_code] / counts[best_code], 4),
+            "support_count": counts[best_code],
+        }
 
     def text_count(self) -> int:
         if not self.enabled or not self.client.collection_exists(TEXT_COLLECTION):

@@ -44,6 +44,7 @@ Route::prefix('v1')->group(function () {
 
         // AI Agent / LLM Assistant
         Route::post('/agent/chat', [AiAgentController::class, 'chat'])->middleware('throttle:30,1');
+        Route::post('/agent/chat/stream', [AiAgentController::class, 'chatStream'])->middleware('throttle:30,1');
         Route::get('/agent/suggestions', [AiAgentController::class, 'suggestions']);
     });
 

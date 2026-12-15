@@ -2,7 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -17,11 +17,13 @@ from rag_engine import OLLAMA_BASE_URL, OLLAMA_MODEL, rag_engine
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_WEIGHTS_PT = BASE_DIR / "weights" / "best.pt"
 DEFAULT_WEIGHTS_ONNX = BASE_DIR / "weights" / "best.onnx"
+ACTIVE_LEARNING_DIR = BASE_DIR / "active_learning_dataset"
 KB_PATH = BASE_DIR / "disease_kb.json"
 
 CONF_THRESHOLD = float(os.getenv("YOLO_CONF_THRESHOLD", "0.20"))
 IOU_THRESHOLD = float(os.getenv("YOLO_IOU_THRESHOLD", "0.45"))
-MODEL_VERSION = os.getenv("YOLO_MODEL_VERSION", "yolo11s-padi-v1.0.0")
+TTA_TRIGGER_CONF = float(os.getenv("YOLO_TTA_TRIGGER_CONF", "0.45"))
+MODEL_VERSION = os.getenv("YOLO_MODEL_VERSION", "yolo11s-padi-v1.1.0")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 app = FastAPI(
@@ -58,12 +60,22 @@ def load_knowledge_base() -> Dict[str, Any]:
         return json.load(f)
 
 
+def _has_onnxruntime() -> bool:
+    try:
+        import onnxruntime  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def resolve_model_path() -> Optional[Path]:
     env_path = os.getenv("YOLO_MODEL_PATH")
     if env_path:
         p = Path(env_path)
         if p.exists():
             return p
+    if DEFAULT_WEIGHTS_ONNX.exists() and _has_onnxruntime():
+        return DEFAULT_WEIGHTS_ONNX
     if DEFAULT_WEIGHTS_PT.exists():
         return DEFAULT_WEIGHTS_PT
     if DEFAULT_WEIGHTS_ONNX.exists():
@@ -73,7 +85,7 @@ def resolve_model_path() -> Optional[Path]:
 
 DISEASE_KB: Dict[str, Any] = load_knowledge_base()
 MODEL_PATH: Optional[Path] = resolve_model_path()
-MODEL: Optional[YOLO] = YOLO(str(MODEL_PATH)) if MODEL_PATH else None
+MODEL: Optional[YOLO] = YOLO(str(MODEL_PATH), task="detect") if MODEL_PATH else None
 
 
 def get_model() -> YOLO:
@@ -88,8 +100,77 @@ def get_model() -> YOLO:
                     f"di {DEFAULT_WEIGHTS_PT.parent}"
                 ),
             )
-        MODEL = YOLO(str(MODEL_PATH))
+        MODEL = YOLO(str(MODEL_PATH), task="detect")
     return MODEL
+
+
+def _extract_detections(result: Any, width: int, height: int, flip_x: bool = False) -> Tuple[List[Dict[str, Any]], float]:
+    boxes = result.boxes
+    names = result.names
+    if boxes is None or len(boxes) == 0:
+        return [], 0.0
+    dets: List[Dict[str, Any]] = []
+    area_ratio = 0.0
+    for box in boxes:
+        cls_id = int(box.cls[0].item())
+        conf = float(box.conf[0].item())
+        x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
+        class_key = str(names.get(cls_id, f"class_{cls_id}"))
+        kb_entry = DISEASE_KB.get(class_key, {})
+
+        left_pct = max(0.0, min(100.0, (x1 / width) * 100.0))
+        top_pct = max(0.0, min(100.0, (y1 / height) * 100.0))
+        width_pct = max(0.0, min(100.0 - left_pct, ((x2 - x1) / width) * 100.0))
+        height_pct = max(0.0, min(100.0 - top_pct, ((y2 - y1) / height) * 100.0))
+        if flip_x:
+            left_pct = max(0.0, 100.0 - left_pct - width_pct)
+        area_ratio += (width_pct / 100.0) * (height_pct / 100.0)
+
+        label_text = kb_entry.get("disease_name", class_key)
+        dets.append(
+            {
+                "class_name": class_key,
+                "disease_name": label_text,
+                "confidence": round(conf, 4),
+                "top": f"{top_pct:.2f}%",
+                "left": f"{left_pct:.2f}%",
+                "width": f"{width_pct:.2f}%",
+                "height": f"{height_pct:.2f}%",
+                "label": f"{label_text} ({round(conf * 100)}%)",
+            }
+        )
+    dets.sort(key=lambda item: item["confidence"], reverse=True)
+    return dets, area_ratio
+
+
+def run_yolo_with_tta(model: YOLO, pil_image: Image.Image) -> Tuple[List[Dict[str, Any]], float, bool]:
+    """Run primary YOLO pass; if confidence < TTA_TRIGGER_CONF, run flip + center-crop TTA."""
+    width, height = pil_image.size
+    res_orig = model.predict(source=pil_image, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, imgsz=640, verbose=False)[0]
+    best_dets, best_area = _extract_detections(res_orig, width, height, flip_x=False)
+    best_conf = best_dets[0]["confidence"] if best_dets else 0.0
+    tta_used = False
+
+    if best_conf < TTA_TRIGGER_CONF:
+        tta_used = True
+        # Pass 2: Horizontal flip
+        flipped = pil_image.transpose(Image.FLIP_LEFT_RIGHT)
+        res_flip = model.predict(source=flipped, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, imgsz=640, verbose=False)[0]
+        flip_dets, flip_area = _extract_detections(res_flip, width, height, flip_x=True)
+        if flip_dets and flip_dets[0]["confidence"] > best_conf:
+            best_dets, best_area, best_conf = flip_dets, flip_area, flip_dets[0]["confidence"]
+
+        # Pass 3: 85% center-crop zoom (helps close-up/small lesions)
+        if best_conf < TTA_TRIGGER_CONF and width >= 160 and height >= 160:
+            mx, my = int(width * 0.075), int(height * 0.075)
+            cropped = pil_image.crop((mx, my, width - mx, height - my))
+            cw, ch = cropped.size
+            res_crop = model.predict(source=cropped, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, imgsz=640, verbose=False)[0]
+            crop_dets, crop_area = _extract_detections(res_crop, cw, ch, flip_x=False)
+            if crop_dets and crop_dets[0]["confidence"] > best_conf:
+                best_dets, best_area, best_conf = crop_dets, crop_area, crop_dets[0]["confidence"]
+
+    return best_dets, best_area, tta_used
 
 
 def check_image_quality(pil_image: Image.Image) -> Dict[str, Any]:
@@ -180,8 +261,10 @@ def health() -> Dict[str, Any]:
         "status": "ok" if model_loaded else "waiting_for_weights",
         "model_loaded": model_loaded,
         "model_path": str(MODEL_PATH) if MODEL_PATH else None,
+        "model_runtime": "onnxruntime" if (MODEL_PATH and MODEL_PATH.suffix == ".onnx") else "pytorch",
         "model_version": MODEL_VERSION,
         "conf_threshold": CONF_THRESHOLD,
+        "tta_trigger_conf": TTA_TRIGGER_CONF,
         "classes": list(DISEASE_KB.keys()),
         "rag_engine_version": "v2-sota-qdrant-bge-m3",
         "rag_embed_model": rag_engine.active_embed_model,
@@ -225,6 +308,66 @@ def check_guardrail(payload: GuardrailRequest) -> Dict[str, Any]:
         disease_code=payload.disease_code,
     )
     return {"success": True, **result}
+
+
+@app.post("/visual/feedback")
+async def record_visual_feedback(
+    image: UploadFile = File(...),
+    disease_code: str = Form(...),
+    disease_name: str = Form(""),
+    diagnosis_id: Optional[int] = Form(None),
+    notes: str = Form(""),
+) -> Dict[str, Any]:
+    """Active Learning endpoint: saves verified case to Qdrant visual index & YOLO v2 dataset queue."""
+    content = await image.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="File gambar kosong.")
+    pil_image = Image.open(io.BytesIO(content)).convert("RGB")
+    safe_name = f"diag_{diagnosis_id or 'manual'}_{disease_code}.jpg"
+
+    stored_qdrant = rag_engine.qdrant.upsert_verified_visual_case(
+        pil_image,
+        diagnosis_id=diagnosis_id,
+        disease_code=disease_code,
+        disease_name=disease_name or DISEASE_KB.get(disease_code, {}).get("disease_name", disease_code),
+        filename=safe_name,
+        notes=notes,
+    )
+
+    # Save verified sample to active_learning_dataset for YOLO v2 retraining
+    img_dir = ACTIVE_LEARNING_DIR / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    saved_img_path = img_dir / safe_name
+    pil_image.save(saved_img_path, format="JPEG", quality=92)
+    manifest_path = ACTIVE_LEARNING_DIR / "manifest.jsonl"
+    record = {
+        "diagnosis_id": diagnosis_id,
+        "disease_code": disease_code,
+        "disease_name": disease_name,
+        "image_path": str(saved_img_path),
+        "notes": notes,
+    }
+    with open(manifest_path, "a", encoding="utf-8") as mf:
+        mf.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    return {
+        "success": True,
+        "stored_in_qdrant": stored_qdrant,
+        "saved_for_retraining": str(saved_img_path),
+        "qdrant_visual_vectors": rag_engine.qdrant.visual_count(),
+    }
+
+
+@app.get("/dataset/stats")
+def active_learning_stats() -> Dict[str, Any]:
+    img_dir = ACTIVE_LEARNING_DIR / "images"
+    count = len(list(img_dir.glob("*.jpg"))) if img_dir.exists() else 0
+    return {
+        "success": True,
+        "verified_samples_for_v2": count,
+        "qdrant_visual_vectors": rag_engine.qdrant.visual_count(),
+        "dataset_dir": str(ACTIVE_LEARNING_DIR),
+    }
 
 
 @app.post("/predict")
@@ -282,22 +425,10 @@ async def predict(
             "detections": [],
         }
 
-    width, height = pil_image.size
     model = get_model()
+    detections, total_box_area_ratio, tta_used = run_yolo_with_tta(model, pil_image)
 
-    results = model.predict(
-        source=pil_image,
-        conf=CONF_THRESHOLD,
-        iou=IOU_THRESHOLD,
-        imgsz=640,
-        verbose=False,
-    )
-
-    result = results[0]
-    boxes = result.boxes
-    names = result.names
-
-    if boxes is None or len(boxes) == 0:
+    if not detections:
         return {
             "provider": "yolo_cv",
             "model_version": MODEL_VERSION,
@@ -307,7 +438,7 @@ async def predict(
             "latin_name": None,
             "category": "Perlu Foto Ulang",
             "limitations": (
-                "Model Computer Vision tidak mendeteksi helai daun padi atau gejala penyakit "
+                "Model Computer Vision (termasuk TTA multi-sudut) tidak mendeteksi helai daun padi atau gejala penyakit "
                 "dengan tingkat keyakinan memadai (>= "
                 f"{int(CONF_THRESHOLD * 100)}%)."
             ),
@@ -328,38 +459,10 @@ async def predict(
             ],
             "heatmap_coords": None,
             "detections": [],
+            "tta_used": tta_used,
+            "similar_visual_cases": rag_engine.qdrant.search_similar_images(pil_image, limit=3),
         }
 
-    detections: List[Dict[str, Any]] = []
-    total_box_area_ratio = 0.0
-    for box in boxes:
-        cls_id = int(box.cls[0].item())
-        conf = float(box.conf[0].item())
-        x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
-        class_key = str(names.get(cls_id, f"class_{cls_id}"))
-        kb_entry = DISEASE_KB.get(class_key, {})
-
-        left_pct = max(0.0, min(100.0, (x1 / width) * 100.0))
-        top_pct = max(0.0, min(100.0, (y1 / height) * 100.0))
-        width_pct = max(0.0, min(100.0 - left_pct, ((x2 - x1) / width) * 100.0))
-        height_pct = max(0.0, min(100.0 - top_pct, ((y2 - y1) / height) * 100.0))
-        total_box_area_ratio += (width_pct / 100.0) * (height_pct / 100.0)
-
-        label_text = kb_entry.get("disease_name", class_key)
-        detections.append(
-            {
-                "class_name": class_key,
-                "disease_name": label_text,
-                "confidence": round(conf, 4),
-                "top": f"{top_pct:.2f}%",
-                "left": f"{left_pct:.2f}%",
-                "width": f"{width_pct:.2f}%",
-                "height": f"{height_pct:.2f}%",
-                "label": f"{label_text} ({round(conf * 100)}%)",
-            }
-        )
-
-    detections.sort(key=lambda item: item["confidence"], reverse=True)
     primary = detections[0]
     primary_key = primary["class_name"]
     kb = DISEASE_KB.get(primary_key, {})
@@ -431,6 +534,14 @@ async def predict(
 
     status_value = "completed" if primary["confidence"] >= 0.35 else "low_confidence"
 
+    similar_cases = rag_engine.qdrant.search_similar_images(pil_image, limit=5)
+    visual_consensus = rag_engine.qdrant.visual_knn_consensus(similar_cases, min_similarity=0.90)
+    if visual_consensus and primary["confidence"] < 0.45:
+        limitations += (
+            f" Konsensus visual Qdrant ({visual_consensus['support_count']} kasus terverifikasi, "
+            f"kemiripan {round(visual_consensus['avg_similarity'] * 100)}%): {visual_consensus['disease_name']}."
+        )
+
     return {
         "provider": provider_label,
         "model_version": version_label,
@@ -452,6 +563,8 @@ async def predict(
         },
         "detections": detections,
         "severity": severity,
+        "tta_used": tta_used,
         "rag_sources": [d["source"] for d in rag_docs],
-        "similar_visual_cases": rag_engine.qdrant.search_similar_images(pil_image, limit=3),
+        "similar_visual_cases": similar_cases[:3],
+        "visual_consensus": visual_consensus,
     }

@@ -6,3 +6,5 @@ __pycache__/
 
 .rag_embed_cache.json
 qdrant_db/
+active_learning_dataset/
+weights/*.onnx

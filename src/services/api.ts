@@ -222,11 +222,78 @@ export const agentApi = {
     });
     return response.data.data as {
       reply: string;
-      mode: 'llm' | 'local_knowledge';
+      mode: 'llm' | 'llm_cloud' | 'local_knowledge';
       model: string;
       context_used: Record<string, any>;
       suggestions: string[];
     };
+  },
+  chatStream: async (
+    payload: {
+      message: string;
+      diagnosis_id?: number | string;
+      preferred_tone?: 'petani' | 'agronomis';
+      history?: { role: 'user' | 'assistant'; content: string }[];
+    },
+    onDelta: (chunk: string) => void
+  ) => {
+    const numericDiagId = payload.diagnosis_id
+      ? Number(String(payload.diagnosis_id).replace(/^diag-/, '')) || undefined
+      : undefined;
+    const token = localStorage.getItem('auth_token');
+    const resp = await fetch(`${API_BASE}/agent/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        ...payload,
+        diagnosis_id: numericDiagId,
+      }),
+    });
+    if (!resp.ok || !resp.body) {
+      throw new Error(`Stream HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalMeta: {
+      reply: string;
+      mode: 'llm' | 'llm_cloud' | 'local_knowledge';
+      model: string;
+      context_used: Record<string, any>;
+      suggestions: string[];
+    } | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        let eventName = 'message';
+        let dataLine = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        try {
+          const parsed = JSON.parse(dataLine);
+          if (eventName === 'delta' && typeof parsed.delta === 'string') {
+            onDelta(parsed.delta);
+          } else if (eventName === 'done') {
+            finalMeta = parsed;
+          }
+        } catch {
+          // ignore malformed partial frame
+        }
+      }
+    }
+    return finalMeta;
   },
   suggestions: async (diagnosisId?: number | string) => {
     const numericDiagId = diagnosisId

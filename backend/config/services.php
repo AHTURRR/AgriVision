@@ -40,7 +40,11 @@ return [
         'api_url' => env('AI_AGENT_API_URL'),
         'api_key' => env('AI_AGENT_API_KEY'),
         'model' => env('AI_AGENT_MODEL', 'agrivision-agronomy-local'),
-        'timeout' => (int) env('AI_AGENT_TIMEOUT', 30),
+        'timeout' => (int) env('AI_AGENT_TIMEOUT', 120),
+        'cloud_api_url' => env('AI_AGENT_CLOUD_API_URL'),
+        'cloud_api_key' => env('AI_AGENT_CLOUD_API_KEY'),
+        'cloud_model' => env('AI_AGENT_CLOUD_MODEL'),
+        'cloud_timeout' => (int) env('AI_AGENT_CLOUD_TIMEOUT', 15),
     ],
 
 ];
