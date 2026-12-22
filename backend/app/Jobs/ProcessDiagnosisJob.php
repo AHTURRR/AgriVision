@@ -69,7 +69,10 @@ class ProcessDiagnosisJob implements ShouldQueue
             // Create UploadedFile instance for the interface
             $file = new UploadedFile($imagePath, $imageModel->original_name);
             
-            $context = ['crop_id' => $this->diagnosis->crop_id];
+            $context = [
+                'crop_id' => $this->diagnosis->crop_id,
+                'crop_name' => $this->diagnosis->crop?->name,
+            ];
             if ($this->diagnosis->farm_block_id) {
                 $latestTelemetry = \App\Models\SensorTelemetry::where('farm_block_id', $this->diagnosis->farm_block_id)
                     ->latest('measured_at')

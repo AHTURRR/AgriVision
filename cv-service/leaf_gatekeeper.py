@@ -3,10 +3,10 @@ AgriVision Two-Layer Rice-Leaf Gatekeeper (OOD Rejection)
 ---------------------------------------------------------
 Layer 1 (<15ms CPU): Fast HSV vegetation ratio & non-plant pre-filter.
 Layer 2 (~150ms CPU): Zero-Shot CLIP (openai/clip-vit-base-patch32) classifier
-  distinguishing:
+  distinguishing with balanced 4-4-4 prompts:
     - rice_leaf   : narrow paddy rice leaves (healthy or diseased)
-    - other_plant : broad leaves of other crops/trees/flowers/fruits
-    - non_plant   : humans, indoor scenes, screenshots, text, vehicles, objects
+    - other_plant : broad leaves of chili, tomato, mango, trees, flowers, fruits
+    - non_plant   : humans, indoor scenes, screenshots, text, vehicles, soil, objects
 """
 
 from __future__ import annotations
@@ -21,14 +21,15 @@ CLIP_MODEL_ID = os.getenv("GATEKEEPER_CLIP_MODEL", "openai/clip-vit-base-patch32
 MIN_VEGETATION_RATIO = float(os.getenv("GATEKEEPER_MIN_VEG_RATIO", "0.10"))
 
 _PROMPT_GROUPS: List[Tuple[str, str]] = [
-    ("rice_leaf", "a close-up photo of a narrow green rice paddy leaf blade"),
-    ("rice_leaf", "a diseased rice plant leaf with brown spots, blast lesions, or yellow streaks"),
-    ("rice_leaf", "paddy rice leaves growing in an agricultural rice field"),
-    ("other_plant", "a broad wide leaf of a chili, tomato, mango, tree, or houseplant"),
-    ("other_plant", "a flower, fruit, vegetable, or broad-leaved ornamental garden plant"),
-    ("non_plant", "a photo of a person, human face, hand, or animal"),
+    ("rice_leaf", "a narrow grass-like rice paddy leaf blade"),
+    ("rice_leaf", "slender elongated monocot rice plant foliage in a paddy field"),
+    ("rice_leaf", "close-up of narrow parallel-veined rice plant leaves"),
+    ("other_plant", "a broad wide dicot leaf of a chili pepper, tomato, or eggplant"),
+    ("other_plant", "a wide oval or heart-shaped leaf of a tree, mango, cassava, or garden shrub"),
+    ("other_plant", "a flower, fruit, vegetable, or broad-leaved ornamental houseplant"),
+    ("non_plant", "a non-plant object, person, human hand, face, or animal"),
     ("non_plant", "an indoor room, furniture, table, floor, vehicle, or building"),
-    ("non_plant", "a computer screen, text document, webpage screenshot, or logo"),
+    ("non_plant", "a computer screen, text document, webpage screenshot, bare soil, or rock"),
 ]
 
 
@@ -37,6 +38,7 @@ class RiceLeafGatekeeper:
         self.model_id = model_id
         self._processor: Any = None
         self._model: Any = None
+        self._torch: Any = None
         self._clip_ready: bool = False
         self._clip_error: Optional[str] = None
         self._load_clip()
@@ -46,10 +48,16 @@ class RiceLeafGatekeeper:
             import torch
             from transformers import CLIPModel, CLIPProcessor
 
-            self._processor = CLIPProcessor.from_pretrained(self.model_id)
-            self._model = CLIPModel.from_pretrained(self.model_id).eval()
+            try:
+                self._processor = CLIPProcessor.from_pretrained(self.model_id, local_files_only=True)
+                self._model = CLIPModel.from_pretrained(self.model_id, local_files_only=True).eval()
+            except Exception:
+                self._processor = CLIPProcessor.from_pretrained(self.model_id)
+                self._model = CLIPModel.from_pretrained(self.model_id).eval()
+
             self._torch = torch
             self._clip_ready = True
+            self._clip_error = None
         except Exception as exc:
             self._clip_ready = False
             self._clip_error = str(exc)
@@ -60,13 +68,11 @@ class RiceLeafGatekeeper:
         h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
 
         # Pillow HSV: H in [0..255] where 0=red, 42=yellow, 85=green, 170=blue
-        # Organic foliage (healthy green + yellow-green chlorosis + warm brown lesions)
         green_mask = (h >= 34) & (h <= 122) & (s >= 32) & (v >= 30)
         yellow_brown_leaf = (h >= 12) & (h < 34) & (s >= 40) & (v >= 35) & (v <= 235)
         veg_ratio = float(np.mean(green_mask | yellow_brown_leaf))
         green_ratio = float(np.mean(green_mask))
 
-        # High blue/purple or pure low-saturation monochrome (screenshots, text, concrete, sky)
         blue_purple_ratio = float(np.mean((h >= 130) & (h <= 215) & (s >= 45)))
         monochrome_ratio = float(np.mean(s < 22))
 
@@ -79,6 +85,8 @@ class RiceLeafGatekeeper:
         }
 
     def _layer2_clip_check(self, pil_image: Image.Image) -> Optional[Dict[str, Any]]:
+        if not self._clip_ready:
+            self._load_clip()
         if not self._clip_ready:
             return None
         try:
@@ -102,7 +110,8 @@ class RiceLeafGatekeeper:
                 "other_plant": round(group_scores["other_plant"], 4),
                 "non_plant": round(group_scores["non_plant"], 4),
             }
-        except Exception:
+        except Exception as exc:
+            self._clip_error = str(exc)
             return None
 
     def check(self, pil_image: Image.Image) -> Dict[str, Any]:
@@ -128,7 +137,7 @@ class RiceLeafGatekeeper:
             p_other = l2["other_plant"]
             p_non = l2["non_plant"]
 
-            if p_non >= 0.45 or (p_non > p_rice + 0.10):
+            if p_non >= 0.40 or (p_non > p_rice + 0.08):
                 return {
                     "is_rice_leaf": False,
                     "rejected_by": "layer2_clip_zero_shot",
@@ -143,14 +152,14 @@ class RiceLeafGatekeeper:
                     "layer2": l2,
                 }
 
-            if p_other > p_rice + 0.15 and p_rice < 0.35:
+            if p_other > p_rice + 0.08 or (p_other > p_rice and p_rice < 0.40):
                 return {
                     "is_rice_leaf": False,
                     "rejected_by": "layer2_clip_zero_shot",
                     "detected_type": "other_plant",
                     "title": "Terdeteksi Daun Tanaman Lain (Bukan Padi)",
                     "reason": (
-                        f"Foto lebih menyerupai daun/bagian tanaman lain "
+                        f"Foto lebih menyerupai daun/bagian tanaman lain seperti cabai atau tanaman berdaun lebar "
                         f"(tanaman lain={round(p_other * 100)}%, daun padi={round(p_rice * 100)}%). "
                         "Model deteksi penyakit saat ini khusus untuk helai daun padi."
                     ),
