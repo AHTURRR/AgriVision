@@ -1,0 +1,49 @@
+{
+  "name": "AgriVision - Deteksi Penyakit Daun AI",
+  "short_name": "AgriVision",
+  "description": "Deteksi dini penyakit daun tanaman padi berbasis Computer Vision (YOLO) dengan rekomendasi penanganan terstruktur.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F0FDF4",
+  "theme_color": "#14532D",
+  "lang": "id",
+  "categories": ["agriculture", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Pindai Daun AI",
+      "short_name": "Pindai",
+      "description": "Langsung unggah atau potret daun tanaman untuk diagnosis",
+      "url": "/diagnosis",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Riwayat Diagnosis",
+      "short_name": "Riwayat",
+      "description": "Lihat daftar hasil pemindaian sebelumnya",
+      "url": "/history",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

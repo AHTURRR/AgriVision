@@ -1,8 +1,26 @@
 import axios from 'axios';
+import { Capacitor } from '@capacitor/core';
 import { DiagnosisRecord, LoginCredentials, RegisterCredentials, User, EducationModule } from '../types';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
-export const STORAGE_BASE = import.meta.env.VITE_STORAGE_URL || 'http://localhost:8000/storage';
+function resolveDefaultHost(): string {
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    // 10.0.2.2 routes to host localhost from Android Emulator
+    return 'http://10.0.2.2:8000';
+  }
+  return 'http://localhost:8000';
+}
+
+const CUSTOM_API_BASE = typeof window !== 'undefined' ? localStorage.getItem('agrivision_api_url') : null;
+const DEFAULT_HOST = resolveDefaultHost();
+const API_BASE =
+  CUSTOM_API_BASE ||
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  `${DEFAULT_HOST}/api/v1`;
+
+export const STORAGE_BASE =
+  import.meta.env.VITE_STORAGE_URL ||
+  API_BASE.replace(/\/api\/v1\/?$/, '/storage');
 
 export const getStorageUrl = (path?: string | null): string | null => {
   if (!path) return null;

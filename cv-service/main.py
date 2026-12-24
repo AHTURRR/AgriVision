@@ -4,6 +4,12 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+except Exception:
+    pass
+
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("ULTRALYTICS_OFFLINE", "True")
@@ -11,10 +17,13 @@ os.environ.setdefault("ULTRALYTICS_OFFLINE", "True")
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 from ultralytics import YOLO
 
+from api_v1 import bind_ai_runtime, router as api_v1_router
+from app_db import STORAGE_DIR, init_db
 from graph_rag import validate_agronomic_output
 from leaf_gatekeeper import leaf_gatekeeper
 from rag_engine import OLLAMA_BASE_URL, OLLAMA_MODEL, rag_engine
@@ -27,6 +36,17 @@ DEFAULT_CLS_WEIGHTS_ONNX = BASE_DIR / "weights" / "best_cls.onnx"
 DEFAULT_CLS_WEIGHTS_PT = BASE_DIR / "weights" / "best_cls.pt"
 ACTIVE_LEARNING_DIR = BASE_DIR / "active_learning_dataset"
 KB_PATH = BASE_DIR / "disease_kb.json"
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+ENABLE_OLLAMA_SYNTHESIS = _env_bool("ENABLE_OLLAMA_SYNTHESIS", False)
+ENABLE_QDRANT_RAG = _env_bool("ENABLE_QDRANT_RAG", True)
+ENABLE_CLIP_GATEKEEPER = _env_bool("ENABLE_CLIP_GATEKEEPER", True)
 
 CONF_THRESHOLD = float(os.getenv("YOLO_CONF_THRESHOLD", "0.25"))
 IOU_THRESHOLD = float(os.getenv("YOLO_IOU_THRESHOLD", "0.45"))
@@ -343,9 +363,15 @@ def build_dynamic_fallback(
 @app.get("/health")
 def health() -> Dict[str, Any]:
     model_loaded = MODEL is not None or resolve_model_path() is not None
-    ollama_ok, ollama_models = rag_engine.is_ollama_reachable()
+    ollama_ok, ollama_models = rag_engine.is_ollama_reachable() if ENABLE_OLLAMA_SYNTHESIS else (False, [])
     return {
         "status": "ok" if model_loaded else "waiting_for_weights",
+        "runtime_profile": "full_rag_llm" if ENABLE_OLLAMA_SYNTHESIS else "production_lite",
+        "flags": {
+            "ollama_synthesis": ENABLE_OLLAMA_SYNTHESIS,
+            "qdrant_rag": ENABLE_QDRANT_RAG,
+            "clip_gatekeeper": ENABLE_CLIP_GATEKEEPER,
+        },
         "model_loaded": model_loaded,
         "model_path": str(MODEL_PATH) if MODEL_PATH else None,
         "model_runtime": "onnxruntime" if (MODEL_PATH and MODEL_PATH.suffix == ".onnx") else "pytorch",
@@ -468,15 +494,14 @@ async def check_leaf_gatekeeper(image: UploadFile = File(...)) -> Dict[str, Any]
     return {"success": True, **leaf_gatekeeper.check(pil_image)}
 
 
-@app.post("/predict")
-async def predict(
-    image: UploadFile = File(...),
-    crop_id: Optional[str] = Form(None),
-    crop_name: Optional[str] = Form(None),
-    leaf_moisture: Optional[float] = Form(None),
-    ambient_temp: Optional[float] = Form(None),
-    air_humidity: Optional[float] = Form(None),
-    block_name: Optional[str] = Form(None),
+def run_cv_diagnosis_pipeline(
+    image_bytes: bytes,
+    crop_id: Optional[str] = None,
+    crop_name: Optional[str] = None,
+    leaf_moisture: Optional[float] = None,
+    ambient_temp: Optional[float] = None,
+    air_humidity: Optional[float] = None,
+    block_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     normalized_crop = (crop_name or "").strip().lower()
     if normalized_crop and "padi" not in normalized_crop and "rice" not in normalized_crop:
@@ -526,14 +551,13 @@ async def predict(
             "heatmap_coords": None,
             "detections": [],
         }
-    content = await image.read()
-    if not content:
+    if not image_bytes:
         raise HTTPException(status_code=400, detail="File gambar kosong.")
-    if len(content) > MAX_IMAGE_BYTES:
+    if len(image_bytes) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="Ukuran file gambar melebihi 5MB.")
 
     try:
-        pil_image = Image.open(io.BytesIO(content)).convert("RGB")
+        pil_image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"File gambar tidak valid: {exc}")
 
@@ -572,7 +596,11 @@ async def predict(
             "detections": [],
         }
 
-    gate = leaf_gatekeeper.check(pil_image)
+    gate = (
+        leaf_gatekeeper.check(pil_image)
+        if ENABLE_CLIP_GATEKEEPER
+        else {"is_rice_leaf": True, "rejected_by": None, "detected_type": "rice_leaf", "title": "Bypassed", "reason": "Gatekeeper disabled via env."}
+    )
     if not gate["is_rice_leaf"]:
         return {
             "provider": "gatekeeper_ood",
@@ -667,29 +695,33 @@ async def predict(
         "block_name": block_name,
     }
 
-    # Retrieve relevant agronomy documents + GraphRAG facts via SOTA RAG v2
-    rag_query = f"{primary_key} {kb.get('disease_name', '')} keparahan {severity} kelembapan pengendalian"
-    rag_rich = rag_engine.retrieve_rich(
-        query=rag_query,
-        disease_key=primary_key,
-        crop="padi",
-        telemetry=telemetry,
-        top_k=3,
-    )
-    rag_docs = rag_rich["documents"]
+    rag_docs: List[Dict[str, Any]] = []
+    rag_graph: Dict[str, Any] = {}
+    if ENABLE_QDRANT_RAG:
+        rag_query = f"{primary_key} {kb.get('disease_name', '')} keparahan {severity} kelembapan pengendalian"
+        rag_rich = rag_engine.retrieve_rich(
+            query=rag_query,
+            disease_key=primary_key,
+            crop="padi",
+            telemetry=telemetry,
+            top_k=3,
+        )
+        rag_docs = rag_rich["documents"]
+        rag_graph = rag_rich["graph"]
 
-    # Attempt local Ollama synthesis; fall back to dynamic severity+telemetry builder if Ollama is offline
-    llm_result = rag_engine.synthesize_with_ollama(
-        class_key=primary_key,
-        confidence=primary["confidence"],
-        lesion_count=lesion_count,
-        affected_area_pct=affected_area_pct,
-        severity=severity,
-        telemetry=telemetry,
-        rag_docs=rag_docs,
-        kb_fallback=kb,
-        graph_context=rag_rich["graph"],
-    )
+    llm_result = None
+    if ENABLE_OLLAMA_SYNTHESIS:
+        llm_result = rag_engine.synthesize_with_ollama(
+            class_key=primary_key,
+            confidence=primary["confidence"],
+            lesion_count=lesion_count,
+            affected_area_pct=affected_area_pct,
+            severity=severity,
+            telemetry=telemetry,
+            rag_docs=rag_docs,
+            kb_fallback=kb,
+            graph_context=rag_graph,
+        )
 
     if llm_result:
         final_content = llm_result
@@ -705,7 +737,7 @@ async def predict(
             severity=severity,
             telemetry=telemetry,
         )
-        provider_label = "yolo_cv+rag"
+        provider_label = "yolo_cv+rag" if ENABLE_QDRANT_RAG else "yolo_cv"
         version_label = MODEL_VERSION
 
     other_classes = sorted(
@@ -728,8 +760,8 @@ async def predict(
         else "low_confidence"
     )
 
-    similar_cases = rag_engine.qdrant.search_similar_images(pil_image, limit=5)
-    visual_consensus = rag_engine.qdrant.visual_knn_consensus(similar_cases, min_similarity=0.90)
+    similar_cases = rag_engine.qdrant.search_similar_images(pil_image, limit=5) if ENABLE_QDRANT_RAG else []
+    visual_consensus = rag_engine.qdrant.visual_knn_consensus(similar_cases, min_similarity=0.90) if ENABLE_QDRANT_RAG else None
     if visual_consensus and primary["confidence"] < 0.45:
         limitations += (
             f" Konsensus visual Qdrant ({visual_consensus['support_count']} kasus terverifikasi, "
@@ -787,3 +819,33 @@ async def predict(
         "visual_consensus": visual_consensus,
         "tinygrad_patch": tinygrad_patch_pred,
     }
+
+
+@app.post("/predict")
+async def predict(
+    image: UploadFile = File(...),
+    crop_id: Optional[str] = Form(None),
+    crop_name: Optional[str] = Form(None),
+    leaf_moisture: Optional[float] = Form(None),
+    ambient_temp: Optional[float] = Form(None),
+    air_humidity: Optional[float] = Form(None),
+    block_name: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    content = await image.read()
+    return run_cv_diagnosis_pipeline(
+        image_bytes=content,
+        crop_id=crop_id,
+        crop_name=crop_name,
+        leaf_moisture=leaf_moisture,
+        ambient_temp=ambient_temp,
+        air_humidity=air_humidity,
+        block_name=block_name,
+    )
+
+
+# Initialize unified SQLite DB, static /storage mount, and /api/v1 router
+init_db()
+bind_ai_runtime(run_cv_diagnosis_pipeline, rag_engine)
+STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/storage", StaticFiles(directory=str(STORAGE_DIR)), name="storage")
+app.include_router(api_v1_router)

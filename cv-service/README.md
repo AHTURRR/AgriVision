@@ -1,18 +1,30 @@
-# AgriVision Computer Vision Service (YOLO11)
+# AgriVision Unified Backend & Computer Vision Service (FastAPI)
 
-Microservice FastAPI untuk menjalankan inferensi model YOLO (`best.pt` atau `best.onnx`) pada gambar daun padi.
+Satu server Python tunggal yang menangani seluruh API AgriVision (`/api/v1/*`, `/storage/*`) sekaligus inferensi Computer Vision (**YOLO11 + CLIP Gatekeeper + Qdrant RAG**).
 
 ## 1. Letakkan File Model
-Unduh `best.pt` (atau `best.onnx`) dari Google Drive hasil training Colab (`AgriVision/Models/agrivision_padi_v1/weights/`) dan simpan ke:
+Unduh `best.pt` (dan opsional `best_cls.pt` dari notebook v2) ke:
 - `cv-service/weights/best.pt`
 
-## 2. Install & Jalankan
-```bash
+## 2. Konfigurasi `.env`
+Salin `.env.example` ke `.env`. Default mode produksi ringan:
+- `ENABLE_OLLAMA_SYNTHESIS=false` (inferensi cepat < 1–2 detik memakai `disease_kb.json` + severity + telemetri)
+- `ENABLE_QDRANT_RAG=true`
+- `ENABLE_CLIP_GATEKEEPER=true`
+
+## 3. Install & Jalankan
+```powershell
 cd cv-service
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn main:app --host 127.0.0.1 --port 8001
+uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-Cek status: `http://127.0.0.1:8001/health`
+Atau dari root proyek:
+```powershell
+npm run backend:py
+```
+
+- Health check: `http://127.0.0.1:8000/health`
+- Swagger API Docs: `http://127.0.0.1:8000/docs`

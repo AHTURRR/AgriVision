@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cropApi, diagnosisApi } from '../services/api';
+import { captureNativeLeafPhoto, isNativeApp } from '../utils/camera';
 import { 
   Upload, 
   X, 
@@ -28,7 +29,42 @@ export const Diagnosis: React.FC = () => {
   const [selectedCropId, setSelectedCropId] = useState<number | undefined>(undefined);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+
+  const handleCameraCapture = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setError(null);
+    if (isNativeApp()) {
+      try {
+        const file = await captureNativeLeafPhoto('camera');
+        if (file) {
+          handleFile(file);
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Gagal membuka kamera perangkat. Pastikan izin kamera telah diberikan.');
+      }
+      return;
+    }
+    cameraInputRef.current?.click();
+  };
+
+  const handleGallerySelect = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setError(null);
+    if (isNativeApp()) {
+      try {
+        const file = await captureNativeLeafPhoto('gallery');
+        if (file) {
+          handleFile(file);
+        }
+      } catch (err: any) {
+        setError(err?.message || 'Gagal membuka galeri foto perangkat.');
+      }
+      return;
+    }
+    fileInputRef.current?.click();
+  };
 
   useEffect(() => {
     cropApi
@@ -205,10 +241,19 @@ export const Diagnosis: React.FC = () => {
                   type="button"
                   variant="primary"
                   size="md"
-                  leftIcon={<ImageIcon className="w-4 h-4" />}
-                  className="pointer-events-none"
+                  onClick={handleCameraCapture}
+                  leftIcon={<Camera className="w-4 h-4" />}
                 >
-                  Pilih File Foto
+                  Ambil Foto Kamera
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  onClick={handleGallerySelect}
+                  leftIcon={<ImageIcon className="w-4 h-4" />}
+                >
+                  Pilih dari Galeri
                 </Button>
               </div>
 
@@ -216,6 +261,14 @@ export const Diagnosis: React.FC = () => {
                 ref={fileInputRef}
                 type="file"
                 accept="image/jpeg,image/png,image/jpg,image/webp"
+                className="hidden"
+                onChange={handleInputChange}
+              />
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
                 className="hidden"
                 onChange={handleInputChange}
               />

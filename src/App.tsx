@@ -5,6 +5,7 @@ import Navbar from './components/layout/Navbar';
 import BottomNav from './components/layout/BottomNav';
 import { AiAnalysisSubNav } from './components/AiAnalysisSubNav';
 import { AiAgentDrawer } from './components/AiAgentDrawer';
+import { PwaInstallBanner } from './components/PwaInstallBanner';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
@@ -188,6 +189,7 @@ const AppRoutes = () => {
           onClearInitialPrompt={() => setAgentPrompt(null)}
         />
       )}
+      <PwaInstallBanner />
     </div>
   );
 };

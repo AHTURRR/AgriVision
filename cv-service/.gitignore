@@ -4,6 +4,14 @@ __pycache__/
 *.pyo
 .DS_Store
 
+.env
+.env.*
+!.env.example
+
+*.db
+*.db-journal
+*.sqlite
+storage/
 .rag_embed_cache.json
 qdrant_db/
 active_learning_dataset/
