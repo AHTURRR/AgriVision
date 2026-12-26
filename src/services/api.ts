@@ -132,6 +132,41 @@ export const diagnosisApi = {
   verify: async (id: number | string, status: 'confirmed' | 'uncertain' | 'different', note?: string) => {
     const response = await api.post(`/diagnoses/${id}/verify`, { status, note });
     return response.data.data;
+  },
+  predictLive: async (blob: Blob, cropId?: number | string, cropName?: string) => {
+    const formData = new FormData();
+    formData.append('image', blob, 'live_frame.jpg');
+    if (cropId) {
+      formData.append('crop_id', String(cropId));
+    }
+    if (cropName) {
+      formData.append('crop_name', cropName);
+    }
+    const response = await api.post('/diagnoses/live', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 15000,
+    });
+    return response.data.data as {
+      status: 'detected' | 'low_confidence' | 'no_detection' | 'not_rice_leaf' | 'poor_quality' | 'unsupported_crop';
+      is_rice_leaf: boolean;
+      class_name?: string;
+      disease_name?: string | null;
+      latin_name?: string | null;
+      confidence_score: number;
+      message: string;
+      gate_reason?: string;
+      detections: Array<{
+        class_name: string;
+        disease_name: string;
+        confidence: number;
+        top: string;
+        left: string;
+        width: string;
+        height: string;
+        label: string;
+      }>;
+      latency_ms: number;
+    };
   }
 };
 

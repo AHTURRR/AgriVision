@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cropApi, diagnosisApi } from '../services/api';
 import { captureNativeLeafPhoto, isNativeApp } from '../utils/camera';
+import { LiveCameraScanner } from '../components/LiveCameraScanner';
 import { 
   Upload, 
   X, 
@@ -27,6 +28,7 @@ export const Diagnosis: React.FC = () => {
   const [dragActive, setDragActive] = useState(false);
   const [crops, setCrops] = useState<Array<{ id: number; name: string; latin_name?: string; type?: string }>>([]);
   const [selectedCropId, setSelectedCropId] = useState<number | undefined>(undefined);
+  const [scanMode, setScanMode] = useState<'live' | 'upload'>('live');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -140,14 +142,12 @@ export const Diagnosis: React.FC = () => {
     }
   };
 
-  const handleSubmit = async () => {
-    if (!selectedFile) return;
-
+  const submitFileForDiagnosis = async (file: File) => {
     setIsAnalyzing(true);
     setError(null);
 
     try {
-      const result = await diagnosisApi.upload(selectedFile, undefined, selectedCropId);
+      const result = await diagnosisApi.upload(file, undefined, selectedCropId);
       if (result?.id) {
         navigate(`/diagnosis/${result.id}`);
       } else {
@@ -161,6 +161,11 @@ export const Diagnosis: React.FC = () => {
       setError(message);
       setIsAnalyzing(false);
     }
+  };
+
+  const handleSubmit = async () => {
+    if (!selectedFile) return;
+    await submitFileForDiagnosis(selectedFile);
   };
 
   return (
@@ -212,7 +217,42 @@ export const Diagnosis: React.FC = () => {
             </Alert>
           )}
 
-          {!previewUrl ? (
+          {/* Mode Switcher: Live Camera vs Upload File */}
+          <div className="mb-6 grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setScanMode('live')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                scanMode === 'live'
+                  ? 'bg-[#14532D] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-gray-900'
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>Kamera Live (Otomatis)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setScanMode('upload')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                scanMode === 'upload'
+                  ? 'bg-[#14532D] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-gray-900'
+              }`}
+            >
+              <Upload className="w-4 h-4" />
+              <span>Upload / Galeri Foto</span>
+            </button>
+          </div>
+
+          {scanMode === 'live' ? (
+            <LiveCameraScanner
+              cropId={selectedCropId}
+              cropName={crops.find((c) => c.id === selectedCropId)?.name}
+              isSaving={isAnalyzing}
+              onCaptureAndSave={submitFileForDiagnosis}
+            />
+          ) : !previewUrl ? (
             /* Upload Drop Area */
             <div
               onDragEnter={handleDrag}

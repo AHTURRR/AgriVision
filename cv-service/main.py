@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -819,6 +820,124 @@ def run_cv_diagnosis_pipeline(
         "visual_consensus": visual_consensus,
         "tinygrad_patch": tinygrad_patch_pred,
     }
+
+
+def run_cv_live_frame(
+    image_bytes: bytes,
+    crop_id: Optional[str] = None,
+    crop_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Fast single-pass live camera inference (no DB write, no RAG/Ollama, no TTA)."""
+    t0 = time.perf_counter()
+
+    normalized_crop = (crop_name or "").strip().lower()
+    if (normalized_crop and "padi" not in normalized_crop and "rice" not in normalized_crop) or (
+        not normalized_crop and crop_id and str(crop_id).strip() == "2"
+    ):
+        return {
+            "status": "unsupported_crop",
+            "is_rice_leaf": False,
+            "disease_name": None,
+            "latin_name": None,
+            "confidence_score": 0.0,
+            "message": "Model Live Camera saat ini khusus untuk daun Padi (Fase 1).",
+            "detections": [],
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
+
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Frame kamera kosong.")
+
+    try:
+        pil_image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Frame tidak valid: {exc}")
+
+    quality = check_image_quality(pil_image)
+    if quality["too_dark"] or quality["too_blurry"]:
+        msg = "Cahaya terlalu gelap — arahkan ke area lebih terang." if quality["too_dark"] else "Kamera goyang/buram — tahan stabil."
+        return {
+            "status": "poor_quality",
+            "is_rice_leaf": False,
+            "disease_name": None,
+            "latin_name": None,
+            "confidence_score": 0.0,
+            "message": msg,
+            "detections": [],
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
+
+    if ENABLE_CLIP_GATEKEEPER:
+        gate = leaf_gatekeeper.check(pil_image)
+        if not gate["is_rice_leaf"]:
+            return {
+                "status": "not_rice_leaf",
+                "is_rice_leaf": False,
+                "disease_name": None,
+                "latin_name": None,
+                "confidence_score": 0.0,
+                "message": gate["title"],
+                "gate_reason": gate["reason"],
+                "detections": [],
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+            }
+
+    model = get_model()
+    width, height = pil_image.size
+    res = model.predict(source=pil_image, conf=CONF_THRESHOLD, iou=IOU_THRESHOLD, imgsz=640, verbose=False)[0]
+    detections, _ = _extract_detections(res, width, height, flip_x=False)
+
+    if not detections:
+        return {
+            "status": "no_detection",
+            "is_rice_leaf": True,
+            "disease_name": None,
+            "latin_name": None,
+            "confidence_score": 0.0,
+            "message": "Daun terdeteksi — dekatkan kamera (15–25 cm) ke area bercak.",
+            "detections": [],
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
+
+    primary = detections[0]
+    stage2_cls = refine_with_stage2_classifier(pil_image, detections)
+    if stage2_cls and stage2_cls["confidence"] >= 0.65 and stage2_cls["class_name"] in DISEASE_KB:
+        if stage2_cls["class_name"] != primary["class_name"] and primary["confidence"] < 0.70:
+            primary["class_name"] = stage2_cls["class_name"]
+            primary["disease_name"] = DISEASE_KB[stage2_cls["class_name"]].get("disease_name", stage2_cls["class_name"])
+            blended = round((primary["confidence"] * 0.45) + (stage2_cls["confidence"] * 0.55), 4)
+            primary["confidence"] = blended
+            primary["label"] = f"{primary['disease_name']} ({round(blended * 100)}%)"
+
+    kb = DISEASE_KB.get(primary["class_name"], {})
+    is_confident = primary["confidence"] >= MIN_COMPLETED_CONF
+    return {
+        "status": "detected" if is_confident else "low_confidence",
+        "is_rice_leaf": True,
+        "class_name": primary["class_name"],
+        "disease_name": kb.get("disease_name", primary["disease_name"]),
+        "latin_name": kb.get("latin_name"),
+        "confidence_score": primary["confidence"],
+        "message": (
+            f"Terdeteksi: {kb.get('disease_name', primary['disease_name'])} ({round(primary['confidence'] * 100)}%)"
+            if is_confident
+            else "Keyakinan masih rendah — tahan kamera stabil lebih dekat."
+        ),
+        "detections": detections[:4],
+        "model_version": MODEL_VERSION,
+        "latency_ms": int((time.perf_counter() - t0) * 1000),
+    }
+
+
+@app.post("/predict/live")
+@app.post("/api/v1/diagnoses/live")
+async def predict_live(
+    image: UploadFile = File(...),
+    crop_id: Optional[str] = Form(None),
+    crop_name: Optional[str] = Form(None),
+) -> Dict[str, Any]:
+    content = await image.read()
+    return {"success": True, "data": run_cv_live_frame(content, crop_id=crop_id, crop_name=crop_name)}
 
 
 @app.post("/predict")
